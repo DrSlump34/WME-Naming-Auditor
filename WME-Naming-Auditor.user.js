@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.59.01
+// @version      2.60.00
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI, numéro hors agglo converti en POI résidentiel (numéro supprimé) ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -6439,7 +6439,18 @@
       'WME Naming Auditor — masquer la fenêtre': 'WME Naming Auditor — nascondi la finestra',
       'WME Naming Auditor — afficher la fenêtre': 'WME Naming Auditor — mostra la finestra',
       'Règles de nommage FR': 'Regole di denominazione FR',
-      '« a un numéro de rue invalide »': '« numero civico non valido » (messaggio di WME)'
+      '« a un numéro de rue invalide »': '« numero civico non valido » (messaggio di WME)',
+      // ── Rappel de responsabilite (2.60.00) ──
+      'Vous restez responsable de vos éditions':
+        'Resta responsabile delle sue modifiche',
+      '<p>WME Naming Auditor <b>propose</b>\u00a0: il n’enregistre jamais rien lui\u2011même.</p><p>Chaque correction ⚡, conversion de numéro en RPP ou adresse de POI arrive dans WME comme une modification en attente. Relisez\u2011la sur la carte, puis enregistrez\u2011la ou annulez\u2011la dans WME.</p><p>Ce que vous enregistrez est votre édition, comme si vous l’aviez faite à la main.</p>':
+        '<p>WME Naming Auditor <b>propone</b>: non salva mai nulla da solo.</p><p>Ogni correzione ⚡, conversione di numero civico in RPP o indirizzo di un luogo arriva in WME come modifica in sospeso. La controlli sulla mappa, poi la salvi o la annulli in WME.</p><p>Ciò che salva è una sua modifica, come se l’avesse fatta a mano.</p>',
+      'Ce rappel s’affiche une fois par navigateur\u00a0; il se revoit depuis l’onglet du script.':
+        'Questo promemoria compare una volta per browser; può rivederlo dalla scheda dello script.',
+      'J’ai compris':
+        'Ho capito',
+      'Revoir le rappel de responsabilité':
+        'Rivedere il promemoria sulla responsabilità'
     }
   };
 
@@ -12389,6 +12400,8 @@
         continue;
       }
       // ── 1. Creation du POI ─────────────────────────────────────────────────
+      // Rappel fermé sans l'accepter : rien n'a été écrit, la conversion s'arrête.
+      if (!await rappelAccepte()) return { faits: 0, reprises, echecs: [], critiques: [], laisses, villes: [], editions, annule: true };
       try {
         // /!\ addVenue rend un NOMBRE, les autres methodes veulent une CHAINE.
         venueId = String(await DM.Venues.addVenue({
@@ -12732,6 +12745,101 @@
     });
   }
 
+  // ==AGN-RAPPEL== — rappel de responsabilité (voir tools/test-rappel.js).
+  // Montré avant la PREMIÈRE écriture du script dans ce navigateur : le script propose, l'éditeur relit puis
+  // enregistre ou annule dans WME, et répond de ce qu'il enregistre. Accepté, il est retenu dans localStorage ;
+  // sans stockage, pour la page seulement (il revient donc à chaque session). Fermé sans « J'ai compris » :
+  // l'écriture prévue n'a pas lieu. Chaque chemin qui écrit attend rappelAccepte() juste avant d'écrire.
+  const CLE_RAPPEL = 'agn.rappel.v1';
+  let rappelVu = false;
+  let rappelOuvert = false;
+  function rappelRetenu() {
+    if (rappelVu) return true;
+    try { return localStorage.getItem(CLE_RAPPEL) === '1'; } catch (e) { return false; }
+  }
+  function retenirRappel() {
+    rappelVu = true;
+    try { localStorage.setItem(CLE_RAPPEL, '1'); } catch (e) { /* retenu pour la page seulement */ }
+  }
+  // true : l'écriture peut avoir lieu. Une demande arrivée pendant que la bulle est ouverte est refusée :
+  // seul le geste qui l'a ouverte reprend après acceptation.
+  function rappelAccepte() {
+    if (rappelRetenu()) return Promise.resolve(true);
+    if (rappelOuvert) return Promise.resolve(false);
+    rappelOuvert = true;
+    return new Promise(fin => afficherRappel(ok => {
+      rappelOuvert = false;
+      if (ok) retenirRappel();
+      fin(!!ok);
+    }));
+  }
+  // Le lien de l'onglet : la même bulle, sans écriture en attente.
+  function revoirRappel() {
+    if (rappelOuvert) return;
+    rappelOuvert = true;
+    afficherRappel(ok => { rappelOuvert = false; if (ok) retenirRappel(); });
+  }
+  // ==/AGN-RAPPEL==
+
+  // Les textes du rappel : français ici, italien dans TEXTES.it (clé = ce texte français).
+  const RAPPEL_TITRE = 'Vous restez responsable de vos éditions';
+  const RAPPEL_CORPS = '<p>WME Naming Auditor <b>propose</b>\u00a0: il n’enregistre jamais rien lui\u2011même.</p>' +
+    '<p>Chaque correction ⚡, conversion de numéro en RPP ou adresse de POI arrive dans WME comme une modification en attente. ' +
+    'Relisez\u2011la sur la carte, puis enregistrez\u2011la ou annulez\u2011la dans WME.</p>' +
+    '<p>Ce que vous enregistrez est votre édition, comme si vous l’aviez faite à la main.</p>';
+  const RAPPEL_NOTE = 'Ce rappel s’affiche une fois par navigateur\u00a0; il se revoit depuis l’onglet du script.';
+  const RAPPEL_OK = 'J’ai compris';
+
+  // La bulle du rappel : modale, sur le body, au-dessus de la fenêtre, des boîtes de choix et de la progression.
+  // fin(true) : « J'ai compris » ; fin(false) : ✕, « Annuler », Échap ou clic hors de la bulle.
+  // Les touches ne vont pas plus loin que la bulle : ni raccourcis de WME, ni Entrée d'un champ de la fenêtre.
+  function afficherRappel(fin) {
+    const ancien = document.getElementById('agn-rappel');
+    if (ancien) ancien.remove();
+    const avant = document.activeElement;
+    const fond = document.createElement('div');
+    fond.id = 'agn-rappel';
+    fond.innerHTML =
+      '<div class="agn-rp" role="dialog" aria-modal="true" aria-labelledby="agn-rp-t" aria-describedby="agn-rp-c" tabindex="-1">' +
+      '<div class="agn-rp-tete"><span class="agn-rp-titre" id="agn-rp-t"><span class="agn-rp-ico">' + icone(16) + '</span>' + esc(tr(RAPPEL_TITRE)) + '</span>' +
+      '<button type="button" class="agn-rp-x" data-agn-rp="non" title="' + esc(tr('Annuler')) + '" aria-label="' + esc(tr('Annuler')) + '">&#x2715;</button></div>' +
+      '<div class="agn-rp-corps" id="agn-rp-c">' + tr(RAPPEL_CORPS) + '<p class="agn-rp-note">' + esc(tr(RAPPEL_NOTE)) + '</p></div>' +
+      '<div class="agn-rp-boutons"><button type="button" class="agn-btn" data-agn-rp="non">' + esc(tr('Annuler')) + '</button>' +
+      '<button type="button" class="agn-btn primary" data-agn-rp="oui">' + esc(tr(RAPPEL_OK)) + '</button></div></div>';
+    let fini = false;
+    const fermer = ok => {
+      if (fini) return;
+      fini = true;
+      fond.remove();
+      try { if (avant && avant.focus && document.contains(avant)) avant.focus(); } catch (e) { }
+      fin(ok);
+    };
+    fond.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-agn-rp]');
+      if (b) fermer(b.getAttribute('data-agn-rp') === 'oui');
+    });
+    // Un clic posé hors de la bulle (appui ET relâché sur le fond) la ferme sans accepter.
+    let appuiFond = false;
+    fond.addEventListener('pointerdown', ev => { appuiFond = ev.target === fond; });
+    fond.addEventListener('pointerup', ev => { if (appuiFond && ev.target === fond) fermer(false); appuiFond = false; });
+    // Comme les boîtes de choix : un appui dans la bulle ne va pas plus loin qu'elle.
+    fond.addEventListener('mousedown', ev => ev.stopPropagation());
+    fond.addEventListener('keydown', ev => {
+      ev.stopPropagation();
+      if (ev.key === 'Escape') { ev.preventDefault(); fermer(false); return; }
+      if (ev.key !== 'Tab') return;
+      const btns = [...fond.querySelectorAll('button')];
+      const i = btns.indexOf(document.activeElement);
+      const j = ev.shiftKey ? (i <= 0 ? btns.length - 1 : i - 1) : (i < 0 || i === btns.length - 1 ? 0 : i + 1);
+      ev.preventDefault();
+      btns[j].focus();
+    });
+    document.body.appendChild(fond);
+    // La bulle elle-même prend le focus : le lecteur d'écran lit titre et texte, et une Entrée tapée
+    // dans la foulée n'accepte rien.
+    fond.querySelector('.agn-rp').focus();
+  }
+
   async function appliquerCorrection(f) {
     // ⚠️⚠️ Dernier verrou territorial (v2.03), et le seul qui protege VRAIMENT
     // la carte : les autres ne grisent que des boutons. Un report affiche en
@@ -12794,6 +12902,7 @@
         return { ok: false, motif: 'contexte administratif introuvable (État/pays) : ' +
           'zoome sur la zone puis réessaie' };
       }
+      if (!await rappelAccepte()) return { ok: false, annule: true, motif: '' };
       try {
         await sdk.DataModel.Venues.updateAddress({ venueId: String(op.venueId),
           addressData: Object.assign({ streetName: op.rue, cityName: op.ville }, ctx) });
@@ -12830,6 +12939,7 @@
       }
       try {
         const r = await convertirHnEnPoi(f, choix);
+        if (r.annule) return { ok: false, annule: true, motif: '' };
         reserverEditions(r.editions);
         if (!r.faits) return { ok: false, motif: r.echecs[0] || 'aucun numéro converti',
                                critiques: r.critiques };
@@ -12885,6 +12995,7 @@
     const preparation = await preparerEcriture(plan, ids);
     if (preparation.motif) return { ok: false, motif: preparation.motif + ' — rien n\'a été écrit' };
     const { adresses, nomsAvant } = preparation;
+    if (!await rappelAccepte()) return { ok: false, annule: true, motif: '' };
     const avertissements = [];
     let ecrits = 0;
     // Quota (2.52.00) : une entree par OBJET modifie ou cree. Un segment renomme ET complete d'un
@@ -13486,6 +13597,29 @@
   .agn-modale-item{padding:4px 0;border-bottom:1px solid #eceff1}
   .agn-modale-item:last-child{border-bottom:0}
   .agn-modale-in .agn-btn{margin-top:8px}
+  /* Rappel de responsabilite : modale sur le body, au-dessus des boites de choix ; en-tete de la fenetre. */
+  #agn-rappel{position:fixed;inset:0;z-index:10070;display:flex;align-items:center;justify-content:center;padding:16px;
+    box-sizing:border-box;background:rgba(38,50,56,.28)}
+  #agn-rappel .agn-rp{width:380px;max-width:100%;max-height:100%;overflow:auto;box-sizing:border-box;background:#fff;
+    border:1px solid var(--agn-bord, #dde3ea);border-radius:12px;box-shadow:0 8px 32px rgba(0,0,0,.22),0 2px 8px rgba(0,0,0,.12);
+    font-family:'Rubik','Open Sans',sans-serif;font-size:12px;line-height:1.5;color:var(--agn-texte, #2d3748);outline:none}
+  #agn-rappel .agn-rp-tete{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px 7px 12px;
+    background:linear-gradient(135deg,#1e88e5 0%,#1565c0 100%);color:#fff}
+  #agn-rappel .agn-rp-titre{display:flex;align-items:center;gap:6px;min-width:0;font-size:13px;font-weight:700}
+  #agn-rappel .agn-rp-ico{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:#fff;flex:0 0 auto}
+  #agn-rappel .agn-rp-x{flex:0 0 auto;width:24px;height:24px;min-height:0;padding:0;margin:0;border:none;border-radius:50%;
+    background:rgba(255,255,255,.18);color:#fff;font-size:12px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center}
+  #agn-rappel .agn-rp-x:hover{background:rgba(255,255,255,.35)}
+  #agn-rappel .agn-rp-tete :focus-visible{outline:2px solid #fff;outline-offset:1px}
+  #agn-rappel .agn-rp-corps{padding:10px 12px 2px}
+  #agn-rappel .agn-rp-corps p{margin:0 0 7px}
+  #agn-rappel .agn-rp-note{font-size:11px;color:#566372}
+  #agn-rappel .agn-rp-boutons{display:flex;justify-content:flex-end;gap:6px;padding:0 12px 10px}
+  #agn-rappel .agn-rp-boutons .agn-btn{display:inline-block;width:auto;margin:0;padding:3px 10px;line-height:1.6}
+  #agn-rappel .agn-rp-boutons .agn-btn:hover{filter:none;background:#cfd8e2}
+  #agn-rappel .agn-rp-boutons .agn-btn.primary:hover{filter:none;background:#1565c0}
+  #agn-rappel .agn-rp-boutons :focus-visible{outline:2px solid var(--agn-bleu, #2196f3);outline-offset:1px}
+  .agn-sb-foot a{color:#1565c0}
   #agn-err-save{background:#fdecea;border:1px solid #f5a29a;border-left:4px solid var(--agn-rouge, #c62828);
     border-radius:4px;padding:8px 10px;margin-bottom:8px;font-size:11px;color:#8a1c14}
   #agn-err-save b{font-size:12px}
@@ -15246,12 +15380,14 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
         </div>
         <div class="agn-sb-links">💬 <a href="${URL_DISCUSS}" target="_blank" rel="noopener">Fil Discuss</a> &nbsp;·&nbsp; 🔗 <a href="${GF_PAGE_URL}" target="_blank" rel="noopener">GreasyFork</a> &nbsp;·&nbsp; <a href="${URL_GH}" target="_blank" rel="noopener">GitHub</a></div>
         <p class="agn-sb-foot" id="agn-r-mention"></p>
+        <p class="agn-sb-foot" id="agn-r-rappel" hidden><a href="#" id="agn-rappel-revoir">Revoir le rappel de responsabilité</a></p>
       </div>`;
 
     const q = s => pane.querySelector(s);
 
     // ── Explications repliables et pastille de mise a jour (charte) ─────────
     pane.addEventListener('click', ev => {
+      if (ev.target.closest('#agn-rappel-revoir')) { ev.preventDefault(); revoirRappel(); return; }
       const h = ev.target.closest('.agn-sb-aide-h');
       if (h) {
         const corps = h.nextElementSibling;
@@ -15450,6 +15586,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           ? tr('⚡ Le script dépose ses corrections dans l\'éditeur : rien n\'est enregistré sans toi.')
           : d.rangsLus ? tr('🔒 Le script ne modifie jamais la carte.') : '';
       }
+      const rappel = q('#agn-r-rappel');
+      if (rappel) rappel.hidden = !d.autorise;
       return d.rangsLus > 0;
     };
     if (!peindreDroits()) {
@@ -16662,6 +16800,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) #dsx-pan
         prog.fixer(i).sous(f.libelle);
         await prog.respirer(true);
         const res = await appliquerCorrection(f);
+        // Rappel fermé sans l'accepter, à la première écriture : rien n'a été écrit, la série s'arrête sans bilan.
+        if (res.annule) { prog.fin(); return; }
         if (res.critiques && res.critiques.length) {
           for (const m of res.critiques) critiques.push(f.libelle + ' — ' + m);
         }
