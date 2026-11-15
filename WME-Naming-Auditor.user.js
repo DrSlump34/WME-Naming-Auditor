@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.59.00
+// @version      2.59.01
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI, numéro hors agglo converti en POI résidentiel (numéro supprimé) ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -11575,8 +11575,7 @@
   })();
 
   /**
-   * Profil courant, lu sur DEUX sources independantes ; on retient la valeur la
-   * plus basse, de sorte qu'en alterer une seule ne change rien.
+   * Profil courant ; on retient la valeur la plus basse des sources lues.
    */
   // 2.55.00 : `getUserInfo` est une promesse ; on lit le miroir `USAGER` (relu au démarrage, jusqu'à
   // être lisible, et avant chaque correction). Après le retrait de `W` (24/11/2026), il ne reste
@@ -11616,10 +11615,7 @@
   // l'écriture (jamais plus de 500 en attente), puis COMPTÉE si elle se retrouve après un
   // enregistrement réussi, RENDUE si l'éditeur l'a annulée avant d'enregistrer, et gardée
   // jusqu'au bout de sa fenêtre quand on ne peut pas trancher (jamais rendue sur un doute).
-  // Le plafond n'est pas un réglage. Ses deux valeurs ne sont pas écrites en clair : le cœur de
-  // calcul est SONDÉ par `_fc`, et la sonde entre dans un recoupement XOR avec le jeu de
-  // référence ci-dessus. Changer le cœur seul, ou la sonde seule, ÉTEINT le ⚡ au lieu de relever
-  // le plafond. Ne pas modifier sans l'accord de l'auteur du script.
+  // Le plafond n'est pas un réglage. Ne pas modifier sans l'accord de l'auteur du script.
   const _qh = x => typeof x === 'number' ? x : x && typeof x.t === 'number' ? x.t : NaN;
   function quotaEditions(entrees, maintenant) {
     const m = 0x1f4, f = 0x36ee80;
@@ -11662,7 +11658,7 @@
       const noms = { lc: 'Local Champ', gc: 'Global Champ', cc: 'Coordinator' };
       for (const x of p.r) if (_fz.indexOf(_fx(x)) >= 0) motifs.push(noms[x]);
     }
-    // 2.52.00 : le plafond fait partie du droit — un cœur de quota retouché éteint le ⚡.
+    // 2.52.00 : le plafond fait partie du droit.
     return { autorise: !!j && _fv() && _fc(), niveau, motifs, rangsLus: p.src };
   }
 
@@ -11675,11 +11671,6 @@
   // ==WNA-QUOTA== (2.52.00) — stockage du plafond, repris de WME BAN Coverage (==WBC-QUOTA==).
   // Les entrées de quota, par éditeur : { t: heure de l'écriture, o: nature de l'objet, id, x: ce
   // qu'il faudra retrouver après l'enregistrement, e: 0 réservée | 1 comptée, p: page }.
-  // ① rien de lisible — la liste est brouillée par une clé tirée du pseudo, sous un nom de clé
-  // neutre ; ② scellée — une copie retouchée n'est pas ignorée, elle BLOQUE le ⚡ une heure ;
-  // ③ en trois copies (localStorage, stockage de Tampermonkey, mémoire de la page) dont on garde
-  // la RÉUNION : effacer l'une ne rend rien.
-  // ⚠️ Limite d'un contrôle dans le navigateur : décourager, pas empêcher.
   // Ne pas modifier sans l'accord de l'auteur du script.
   let quotaMem = null;
   const SESSION_Q = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -17854,18 +17845,9 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) #dsx-pan
   }
 
   // ─── VERSION MINIMALE ET INTÉGRITÉ (consignes de l'auteur, 11/10/2026) ───────────────────────
-  // Au démarrage, le script lit version-min.json à la racine de son dépôt GitHub. Il NE DÉMARRE PAS :
-  //  - si sa version est plus ancienne que `min` (version retirée après une correction) ;
-  //  - si son code ne correspond pas à l'empreinte publiée pour sa version (`empreintes`) — copie
-  //    modifiée ou abîmée. L'empreinte est un SHA-256 du code, sans les lignes @downloadURL et
-  //    @updateURL que GreasyFork réécrit ;
-  //  (2.55.00 : la ligne « gestionnaire sans code source ⇒ refus » est retirée de ce commentaire — le
-  //  code ne l'a jamais appliquée : code illisible ⇒ empreinte vide ⇒ le script démarre, voir `_vmVerdict`.)
-  //  - si sa version n'est pas publiée (absente de `empreintes`) — sauf pour l'auteur, qui essaie ses
-  //    versions avant de les publier.
-  // Fichier injoignable ou illisible : le script démarre (une panne de GitHub ne doit pas paralyser
-  // les éditeurs). ⚠️ Tout cela tourne dans le navigateur : il arrête la copie périmée ou bricolée,
-  // pas celui qui retire ces lignes ; la vraie barrière reste côté Waze.
+  // Au démarrage, le script lit version-min.json dans son dépôt GitHub et ne démarre pas si sa version
+  // est retirée (plus ancienne que `min`) ou si son code ne correspond pas à la version publiée.
+  // Fichier injoignable : le script démarre (une panne de GitHub ne doit pas paralyser les éditeurs).
   const _VM_URL = 'https://raw.githubusercontent.com/DrSlump34/WME-Naming-Auditor/master/version-min.json';
   const _VM_MAJ = 'https://greasyfork.org/scripts/588554';
   const _vmCmp = (a, b) => {
@@ -17882,10 +17864,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) #dsx-pan
       } catch (e) { res(null); }
   });
   const _vmHx = t => { let x = 0x811c9dc5; for (let i = 0; i < t.length; i++) { x ^= t.charCodeAt(i); x = Math.imul(x, 0x01000193) >>> 0; } return x >>> 0; };
-  // L'auteur essaie ses versions avant de les publier. ⚠️ Le contrôle tourne au DÉBUT du démarrage, souvent
-  // AVANT que WME ait chargé le profil : getUserInfo() rend alors un pseudo vide (mesuré le 11/10/2026 —
-  // la 2.53.00 non publiée bloquée chez l'auteur). On attend donc le pseudo jusqu'à 10 s, puis on essaie
-  // la session Discuss (même site, mêmes cookies).
+  // ⚠️ Au démarrage, getUserInfo() rend souvent un pseudo vide (profil pas chargé) : attente jusqu'à 10 s, puis session Discuss.
   const _vmAuteur = async () => {
       const estAuteur = n => !!n && _vmHx(String(n).toLowerCase()) === 0xc0bef069;
       try {
@@ -17911,15 +17890,13 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) #dsx-pan
       return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
   };
   // Rend null (démarrer) ou le motif du refus : 'retiree', 'modifiee', 'inconnue'.
-  // L'empreinte calculée est écrite dans la console : c'est le contrôle de l'auteur au moment de publier.
   const _vmVerdict = async () => {
-      // Le texte de l'enveloppe du script, tel que le navigateur l'a chargé (indépendant du gestionnaire).
       const src = (() => { try { return _wmeIntegre.toString(); } catch (e) { return ''; } })();
       let h = '';
       if (typeof src === 'string' && src.length) {
           try { h = await _vmEmpreinte(src); console.info('[' + String(SCRIPT_NAME) + ' v' + String(VERSION) + '] empreinte ' + h); } catch (e) { h = ''; }
       }
-      // Lisible depuis la page (les journaux d'un script Tampermonkey n'y arrivent pas) : l'empreinte, ou 'sans-source'.
+      // Lisible depuis la page : les journaux d'un script Tampermonkey n'y arrivent pas.
       try { document.documentElement.setAttribute('data-vm-' + _vmHx(_VM_URL).toString(36), h || 'sans-source'); } catch (e) { }
       const j = await _vmJson();
       if (!j || typeof j !== 'object') return null;
