@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.60.00
+// @version      2.60.02
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI, numéro hors agglo converti en POI résidentiel (numéro supprimé) ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -10172,8 +10172,17 @@
         if (prog && nbLots > 1) prog.etape('Lecture des numéros de rue', nbLots);
         for (let i = 0; i < tousIds.length; i += TAILLE_LOT) {
           if (prog) { prog.verifier(); if (nbLots > 1) prog.fixer(i / TAILLE_LOT + 1); }
-          const lot = await sdk.DataModel.HouseNumbers.fetchHouseNumbers(
-            { segmentIds: tousIds.slice(i, i + TAILLE_LOT) });
+          const ids = tousIds.slice(i, i + TAILLE_LOT);
+          let lot;
+          try {
+            lot = await sdk.DataModel.HouseNumbers.fetchHouseNumbers({ segmentIds: ids });
+          } catch (eSdk) {
+            // 2.60.01 : le SDK de WME lit encore `W.Config` en interne pour cette méthode
+            // (DescartesHttpClient.getHouseNumbers, mesuré le 22/11/2026 : « reading 'Config' »
+            // dès que `W` est absent). Repli : la même lecture directement sur le serveur.
+            lot = await lireNumerosParApi(ids);
+            stats.hnRepli = true;
+          }
           hns.push(...lot);
         }
         stats.hnLus += hns.length;
@@ -10548,12 +10557,38 @@
       if (c) return c;
     } catch (e) { /* W retiré */ }
     try {
-      const vus = performance.getEntriesByType('resource')
+      const urls = performance.getEntriesByType('resource')
         .map(r => { try { return new URL(r.name, location.href); } catch (e) { return null; } })
-        .filter(u => u && u.origin === location.origin && /\/app\/Features$/.test(u.pathname));
+        .filter(u => u && u.origin === location.origin);
+      const vus = urls.filter(u => /\/app\/Features$/.test(u.pathname));
       if (vus.length) return vus[vus.length - 1].pathname;
+      // 2.60.01 : la liste des ressources du navigateur s'arrête à 250 entrées (mesuré le
+      // 22/11/2026 : 250/250, aucune `Features`, mais `/row-Descartes/app/info/config` et
+      // `/row-Descartes/app/Session`, appelés au démarrage). On reprend le préfixe de ces
+      // premiers appels de WME, qui portent le même serveur que `Features`.
+      const pref = urls.map(u => /^(\/[A-Za-z-]*Descartes)\/app\//.exec(u.pathname)).find(Boolean);
+      if (pref) return pref[1] + '/app/Features';
     } catch (e) { /* liste des ressources illisible */ }
     return null;
+  }
+
+  /**
+   * Numéros de rue de segments donnés, lus directement sur le serveur (2.60.01) : repli de
+   * `sdk.DataModel.HouseNumbers.fetchHouseNumbers` quand le SDK échoue (cf. son appel).
+   * Même serveur que `app/Features`, même forme que le SDK : `id`, `number`, `segmentId`,
+   * `geometry` (comparé le 22/11/2026 à Lirac : 160 numéros des deux côtés, identiques ;
+   * seul `segID` devient `segmentId`).
+   */
+  async function lireNumerosParApi(ids) {
+    const chemin = cheminFeatures();
+    if (!chemin) throw new Error('chemin de l\'API introuvable (W.Config.paths.features)');
+    const url = chemin.replace(/\/Features$/, '/HouseNumbers') + '?ids=' + ids.map(String).join(',');
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const j = await res.json();
+    const objs = j && j.segmentHouseNumbers && j.segmentHouseNumbers.objects;
+    if (!Array.isArray(objs)) throw new Error('réponse inattendue');
+    return objs.map(h => ({ id: h.id, number: h.number, segmentId: h.segID, geometry: h.geometry }));
   }
 
   async function chargerParApi(bbox) {
