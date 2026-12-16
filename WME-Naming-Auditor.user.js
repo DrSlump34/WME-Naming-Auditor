@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.61.00
+// @version      2.62.00
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI, numéro hors agglo converti en POI résidentiel (numéro supprimé) ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -5802,8 +5802,8 @@
         'scudetto: la strada non è ancora caricata — riprova',
       'cartouche : écriture refusée par WME':
         'scudetto: scrittura rifiutata da WME',
-      'cartouche non écrit : WME ne permet plus de l\'écrire par script (le SDK ne sait pas encore le faire) — pose-le à la main':
-        'scudetto non scritto: WME non permette più di scriverlo da script (l\'SDK non lo sa ancora fare) — applicalo a mano',
+      'cartouche non écrit : WME a refusé l\'écriture — pose-le à la main':
+        'scudetto non scritto: WME ha rifiutato la scrittura — applicalo a mano',
       '{num} : position du numéro inconnue, le contrôle des doublons est impossible — rien n\'a été créé ni retiré':
         '{num}: posizione del numero sconosciuta, il controllo dei doppioni è impossibile — nulla è stato creato né rimosso',
       '{num} : les POI voisins ne peuvent pas être lus, le contrôle des doublons est impossible — rien n\'a été créé ni retiré ; réessaie':
@@ -9884,18 +9884,34 @@
    * Calques necessaires a un travail sur la numerotation : sans eux l'editeur
    * ne VOIT ni les numeros ni les POI residentiels dont on lui parle (demande
    * de l'auteur, 22/07 — « la premiere chose a faire »).
-   * ⚠️ On CLIQUE la case plutot que de forcer la propriete : dans WME seul le
-   * clic sur l'item du selecteur de calques declenche le chargement des
+   * ⚠️ Jamais forcer la propriete de la case : seul le clic, ou depuis la 2.62.00
+   * `LayerSwitcher.setWMELayerVisibility` du SDK, declenche le chargement des
    * donnees (deja vu sur les fermetures, cf. [[wct-closures-toolkit]]).
    * ⚠️ Le groupe « Lieux Waze » doit etre coche AUSSI : s'il ne l'est pas, les
    * POI residentiels restent invisibles meme si leur propre case est cochee.
    */
-  function activerCalquesNumerotation() {
+  // 2.62.00 — le SDK d'abord : `LayerSwitcher.setWMELayerVisibility` (SDK 2.383, WME v2.385) coche le groupe
+  // « Lieux » et les numéros de rue ET déclenche le chargement (mesuré le 16/12/2026 : 0 lieu, puis 205 en 1,5 s).
+  // Les lieux résidentiels n'ont pas de nom dans le SDK (liste mesurée : cities, roads, places, venues, paths,
+  // junctionBoxes, closures, disallowedTurns, permanentHazards, gpsPoints, houseNumbers, mapComments, mapProblems,
+  // updateRequests, satelliteImagery, editSuggestions) : leur case reste cliquée. Clic aussi en secours si le SDK refuse.
+  const CALQUES_SDK = { 'layer-switcher-group_places': 'places', 'layer-switcher-item_house_numbers': 'houseNumbers' };
+  async function activerCalquesNumerotation() {
     const aCocher = ['layer-switcher-group_places',        // Lieux Waze (parent)
                      'layer-switcher-item_residential_places',
                      'layer-switcher-item_house_numbers'];
     const actives = [];
     for (const id of aCocher) {
+      const nom = CALQUES_SDK[id];
+      if (nom) {
+        try {
+          const vu = await sdk.LayerSwitcher.getWMELayerVisibility({ layerName: nom });
+          if (vu === true) continue;
+          await sdk.LayerSwitcher.setWMELayerVisibility({ layerName: nom, isVisible: true });
+          actives.push(id);
+          continue;
+        } catch (err) { /* SDK plus ancien : la case, comme avant */ }
+      }
       const e = document.getElementById(id);
       if (!e) continue;
       if (e.checked === false) { try { e.click(); actives.push(id); } catch (err) { /* */ } }
@@ -10116,7 +10132,7 @@
     const faireHnRoute = (!phases || phases.hn) && c.hnSurRoute;
     if (!faireHn && !fairePoi && !faireHnRoute) return;
     // Avant toute chose : rendre visibles les objets qu'on va commenter.
-    stats.calquesActives = activerCalquesNumerotation();
+    stats.calquesActives = await activerCalquesNumerotation();
     if (stats.calquesActives.length) {
       if (prog) prog.etape('Activation des calques de numérotation', 0);
       await new Promise(r => setTimeout(r, 1200));
@@ -12069,13 +12085,17 @@
 
   /**
    * Écrit un cartouche. Rend { ok: true } ou { ok: false, motif }.
-   * ⚠️ 2.55.00 — `W` est retiré de WME le 24/11/2026 (Discuss 413664). Tant qu'il existe : l'action
-   * interne `UpdateObject` (vérifiée, annulable). Ensuite : `Streets.updateStreet` du SDK, qui au
-   * 23/07/2026 répondait OK SANS RIEN ÉCRIRE (demande au staff : ticket 568816250) — on RELIT donc
-   * la rue après coup, et si le cartouche n'y est pas, on le dit : rien d'écrit de travers, et
-   * l'éditeur pose l'écusson à la main.
+   * 2.62.00 — le SDK d'abord. `Streets.updateStreet` écrit signText/signType depuis le SDK 2.383 (WME v2.385,
+   * mesuré le 16/12/2026 sur la D26 : écrit, relu, annulable). Avant, il répondait OK SANS RIEN ÉCRIRE (ticket
+   * 568816250) : on RELIT donc toujours la rue après coup. L'action interne `UpdateObject` (objet `W`, en
+   * cours de retrait, Discuss 413664) ne sert plus qu'en secours, si le SDK n'a pas écrit.
    */
   async function ecrireCartouche(streetId, signText, signType) {
+    const ecrit = async () => { const r = await cartoucheDeStreet(streetId); return !!r && String(r.signText).trim() === String(signText).trim(); };
+    try {
+      await sdk.DataModel.Streets.updateStreet({ streetId, signText, signType });
+      if (await ecrit()) return { ok: true };
+    } catch (e) { log('ecriture du cartouche par le SDK impossible', e); }
     const UpdateObject = (() => { try { return hote.W && hote.require && hote.require('Waze/Action/UpdateObject'); } catch (e) { return null; } })();
     if (UpdateObject) {
       try {
@@ -12085,11 +12105,7 @@
         return { ok: true };
       } catch (e) { log('ecriture du cartouche impossible', e); return { ok: false, motif: tr('cartouche : écriture refusée par WME') }; }
     }
-    try { await sdk.DataModel.Streets.updateStreet({ streetId, signText, signType }); }
-    catch (e) { log('ecriture du cartouche par le SDK impossible', e); }
-    const relu = await cartoucheDeStreet(streetId);
-    if (relu && String(relu.signText).trim() === String(signText).trim()) return { ok: true };
-    return { ok: false, motif: tr('cartouche non écrit : WME ne permet plus de l\'écrire par script (le SDK ne sait pas encore le faire) — pose-le à la main') };
+    return { ok: false, motif: tr('cartouche non écrit : WME a refusé l\'écriture — pose-le à la main') };
   }
 
   /**
@@ -15748,7 +15764,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     redrawCommune(); redrawAgglos(); redrawEcarts(null);
   }
 
-    // >>> DSX-DOCK 1.0.9 — rangement partagé des boutons de carte des scripts de DrSlump34.
+    // >>> DSX-DOCK 1.0.10 — rangement partagé des boutons de carte des scripts de DrSlump34.
     // Copie IDENTIQUE dans chaque script (source : Projets/DSX-Dock/dsx-dock.js ; contrôle :
     // node Projets/DSX-Dock/verifier-copies.js). Ne pas modifier ici : modifier la source, puis recopier.
     //
@@ -15762,7 +15778,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     //  - Le VRAI élément est déplacé, jamais recréé : ses écouteurs suivent.
     //  - Priorité pour rester visible : actif, puis épinglé (📌 dans le panneau), puis ordre fixe (identifiant).
     const dsxDock = (() => {
-        const V = '1.0.9';
+        const V = '1.0.10';
         const cmp = (a, b) => {
             const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
             for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0 ? -1 : 1; }
@@ -15856,6 +15872,14 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .overlay
 html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .overlay-buttons-container :is([data-dsx-actif="1"], .actif, .on) > [data-dsx-boite]:not(#dsx-s1):not(#dsx-s2):not(#dsx-s3) { background: rgba(138,180,248,.24) !important; }
 html[wz-theme="dark"]:not([data-wme-studio]) .overlay-buttons-container [data-dsx-boite]:is([data-dsx-actif="1"], .actif, .on, :has(.actif, .on)):not(#dsx-s1):not(#dsx-s2):not(#dsx-s3),
 html[wz-theme="dark"]:not([data-wme-studio]) .overlay-buttons-container :is([data-dsx-actif="1"], .actif, .on) > [data-dsx-boite]:not(#dsx-s1):not(#dsx-s2):not(#dsx-s3) { background: #394457 !important; }
+/* 1.0.10 — Bouton « en cours d'usage » : un ANNEAU en plus du fond teinté. Le fond seul ne se distinguait presque pas
+   (#e3f2fd sur blanc : 1,14:1) ; charte commune des scripts, décision de l'auteur du 15/12/2026. Couleur par thème. */
+html[data-wme-studio], html[wz-theme="dark"] { --dsx-anneau: #1565c0; }
+html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]), html[wz-theme="dark"]:not([data-wme-studio]) { --dsx-anneau: #8ab4f8; }
+html:is([data-wme-studio], [wz-theme="dark"]) .overlay-buttons-container [data-dsx-boite]:is([data-dsx-actif="1"], .actif, .on, :has(.actif, .on)):not(#dsx-s1):not(#dsx-s2):not(#dsx-s3),
+html:is([data-wme-studio], [wz-theme="dark"]) .overlay-buttons-container :is([data-dsx-actif="1"], .actif, .on) > [data-dsx-boite]:not(#dsx-s1):not(#dsx-s2):not(#dsx-s3) { box-shadow: inset 0 0 0 2px var(--dsx-anneau) !important; }
+html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-container [data-dsx-boite]:is([data-dsx-actif="1"], .actif, .on, :has(.actif, .on)):not(#dsx-s1):not(#dsx-s2):not(#dsx-s3),
+html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-container :is([data-dsx-actif="1"], .actif, .on) > [data-dsx-boite]:not(#dsx-s1):not(#dsx-s2):not(#dsx-s3) { box-shadow: inset 0 0 0 2px var(--dsx-anneau), var(--wme-studio-shadow, 0 2px 6px rgba(0,0,0,.3)) !important; }
 /* 1.0.7 — Dans le panneau « ⋯ », les icônes sont posées à plat, sans fond ni ombre, quel que soit le script :
    Magic Wand et Data Layers y gardaient leur carré blanc (vu le 12/12/2026). */
 #dsx-panneau [data-dsx-dock]:not(#dsx-s1):not(#dsx-s2), #dsx-panneau [data-dsx-dock]:not(#dsx-s1):not(#dsx-s2) > button { background: transparent !important; box-shadow: none !important; border-color: transparent !important; }
