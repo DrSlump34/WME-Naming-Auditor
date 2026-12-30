@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.62.00
-// @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI, numéro hors agglo converti en POI résidentiel (numéro supprimé) ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
+// @version      2.63.00
+// @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPScyNCcgaGVpZ2h0PScyNCcgdmlld0JveD0nMCAwIDI0IDI0Jz48cmVjdCB4PScxLjUnIHk9JzMnIHdpZHRoPScxNycgaGVpZ2h0PSc5JyByeD0nMS41JyBmaWxsPScjZmZmJyBzdHJva2U9JyM2MDdkOGInIHN0cm9rZS13aWR0aD0nMicvPjxwYXRoIGQ9J001IDcuNSBIMTUnIHN0cm9rZT0nIzkwYTRhZScgc3Ryb2tlLXdpZHRoPScxLjgnIHN0cm9rZS1saW5lY2FwPSdyb3VuZCcvPjxjaXJjbGUgY3g9JzE1JyBjeT0nMTUnIHI9JzQuNicgZmlsbD0nI2ZmZicgc3Ryb2tlPScjZWY2YzAwJyBzdHJva2Utd2lkdGg9JzIuNCcvPjxwYXRoIGQ9J00xOC40IDE4LjQgTDIyIDIyJyBzdHJva2U9JyNlZjZjMDAnIHN0cm9rZS13aWR0aD0nMycgc3Ryb2tlLWxpbmVjYXA9J3JvdW5kJy8+PC9zdmc+
@@ -40,12 +40,14 @@
  *   - un nom alternatif (en créant la rue si elle n'existe pas ; jamais une commune) ;
  *   - le cartouche d'une rue — refusé si un seul segment de la rue dépasse le rang de l'éditeur ;
  *   - le nom de rue et la ville de l'adresse d'un POI existant (jamais son numéro) ;
- *   - la conversion d'UN numéro hors agglomération en POI résidentiel : le POI est créé, le
- *     numéro supprimé. Adresse par adresse, jamais en lot ; refusée si un POI résidentiel porte
- *     déjà ce numéro et cette rue à moins de 50 m.
+ *   - le retrait d'UN nom alternatif : celui que la correction vient de passer en principal
+ *     (2.63.00). Aucun autre alternatif n'est retiré.
  * Le ⚡ de groupe n'applique que les noms et cartouches (ni adresse, ni POI, ni report douteux),
  * et jamais une proposition du dictionnaire PUBLIC, qui reste en lecture seule.
- * Conversion refusée aussi si ce contrôle des doublons ne peut pas se faire (2.55.00).
+ * 2.63.00 — LA COMMUNE PARTOUT (France, vote des CM clos le 23/12/2026) : tout segment porte sa
+ * commune, sans distinction d'agglomération (`REF.communePartout`). L'Italie garde dentro / fuori.
+ * La conversion d'un numéro hors agglomération en POI résidentiel n'est plus proposée : son code
+ * reste (type `hn2poi`), aucun contrôle ne l'appelle.
  * PLAFOND : 500 éditions scriptées par heure glissante et par éditeur (objet modifié ou créé),
  * comptées à l'enregistrement, affichées, non réglables (150 jusqu'à la 2.54.02 ; décision de
  * l'auteur du 01/11/2026).
@@ -379,10 +381,15 @@
   // le trait est large et transparent pour se lire comme un halo DERRIERE le
   // segment plutot que comme un trait concurrent. Tout reste reglable.
   const FAMILLES = {
+    // 2.63.00 (28/12/2026) — en TETE de liste, avec sa couleur : le cartouche deborde sur des segments
+    // qui ne sont pas sur la route, et rien ne le montre dans WME (demande de Scorp_31 et de l'auteur).
+    cartoucheRue: { libelle: '⚠️ Cartouche sur une rue qui quitte la route', defaut: '#ff6d00' },
     agglo: { libelle: 'En agglomération (C / R)', defaut: '#00b0ff' },
     hors: { libelle: 'Hors agglomération (H)', defaut: '#d500f9' },
     eb10: { libelle: 'À couper — entrée agglo', defaut: '#ff1744' },
     lim: { libelle: 'À couper — limite communale', defaut: '#1de9b6' },
+    // 2.63.00 — commune partout (France) : segments encore nommes selon l'ancienne regle hors agglo.
+    ancienne: { libelle: 'Sans commune en principal (ancienne règle)', defaut: '#d500f9' },
     cartouche: { libelle: 'Cartouche seul (nommage bon)', defaut: '#7c4dff' },
     forme: { libelle: 'Rédaction du nom seule', defaut: '#76ff03' },
     special: { libelle: 'Bretelle / voie ferrée / rocade', defaut: '#ff4081' },
@@ -415,13 +422,26 @@
   // `adresse:true` et `sousType:'hn'` comme un vrai ecart : sans ce test en
   // tete, elle atterrissait dans « Numéro de rue hors agglomération » et se
   // lisait comme un defaut a corriger — exactement ce qu'elle n'est pas.
+  // 2.63.00 — la ou la commune est partout, l'agglomeration ne trie plus rien : trois familles n'ont plus
+  // d'objet, et deux changent de nom.
+  const FAMILLES_AGGLO = new Set(['hors', 'eb10', 'adresse']);
+  const LIBELLES_PARTOUT = { agglo: 'Nommage (commune, nom, numéro de route)',
+                             rpp: 'RPP à vérifier (le numéro va sur le segment)' };
+  const famillesDuPays = () => Object.entries(FAMILLES)
+    .filter(([cle]) => REF.communePartout ? !FAMILLES_AGGLO.has(cle) : cle !== 'ancienne' && cle !== 'cartoucheRue')
+    .map(([cle, f]) => [cle, (REF.communePartout && LIBELLES_PARTOUT[cle])
+      ? Object.assign({}, f, { libelle: LIBELLES_PARTOUT[cle] }) : f]);
+
   const familleDe = f => f.mesure ? (f.famille || 'hnRoute')
     : f.poi ? 'poiAdresse'
     : f.adresse ? (f.sousType === 'poi' ? 'rpp' : 'adresse')
     : f.cas === 'GIR' ? 'giratoire'
     : f.special ? 'special'
+    : f.cartoucheTrop ? 'cartoucheRue'
     : f.seulementCartouche ? 'cartouche' : f.seulementForme ? 'forme'
     : f.cas === 'EB10' ? 'eb10' : f.cas === 'LIM' ? 'lim'
+    : f.sansCommune ? 'ancienne'
+    : f.partout ? 'agglo'
     : (f.cas[0] === 'C' || f.cas[0] === 'R') ? 'agglo' : 'hors';
 
   const log = (...a) => console.log('[' + SCRIPT_NAME + ']', ...a);
@@ -2848,6 +2868,13 @@
    */
   function communeVoisineDeNom(nom, liste, codeActif) {
     const brut = String(nom || '').trim();
+    // 2.63.00 : « Lomme (Lille) » vu de Lambersart EST la voisine. Le nom rendu garde la parenthese, c'est la ville a conserver.
+    const par = REF.communePartout ? brut.match(/^[^()]+\(([^()]+)\)$/) : null;
+    if (par) {
+      const mere = communeVoisineDeNom(par[1], liste, codeActif);
+      const ici = (indexCommunesParNom(liste).get(normSansAccent(par[1].trim())) || []).some(x => x.code === codeActif);
+      return mere && !ici ? { code: mere.code, nom: brut } : null;
+    }
     if (!brut || brut.includes('(')) return null;   // « Village (Commune) » : pas une voisine
     // ⚠️⚠️ AUDIT DU 25/09/2026 (P1) : l'ancienne recherche parcourait TOUTE la base pour chaque nom
     // de chaque segment, en renormalisant chaque commune — 9 s pour 4 113 communes, 25 s pour
@@ -2929,8 +2956,10 @@
     return a.filter(e => dansB.has(cle(e)));
   }
 
-  function coupeCommunaleUtile(nam) {
+  function coupeCommunaleUtile(nam, partout) {
     if (!nam || !nam.primary) return false;
+    // 2.63.00 : la ou tout segment porte sa commune, les deux moities different toujours.
+    if (partout) return true;
     const porte = e => !!(e && ((e.name || '').trim() || (e.cityName || '').trim()));
     return porte(nam.primary) || (nam.alts || []).some(porte);
   }
@@ -2978,7 +3007,7 @@
     const vues = new Map();
     const ajoute = v => {
       const c = communeVoisineDeNom(v, liste, codeActif);
-      if (c) vues.set(c.code, c);
+      if (c) vues.set(REF.communePartout ? normSansAccent(c.nom) : c.code, c);
     };
     if (nam && nam.primary) ajoute(nam.primary.cityName);
     if (nam && nam.alts) nam.alts.forEach(a => ajoute(a && a.cityName));
@@ -3682,7 +3711,7 @@
   }
 
   function redrawAgglos() {
-    const liste = communeActive ? (agglos[communeActive.code] || []) : [];
+    const liste = communeActive && !REF.communePartout ? (agglos[communeActive.code] || []) : [];
     // Instantané : le polygone en cours d'édition change à chaque mouvement de souris.
     const features = liste.map(a => ({
       id: a.id, type: 'Feature', geometry: { type: 'Polygon', coordinates: [a.ring.map(p => p.slice())] },
@@ -4137,6 +4166,21 @@
    * partager le meme code.
    */
   function villeAgglo(nam, agglo, nomCommune) {
+    // 2.63.00 — commune partout : la ville est la commune INSEE. Une ville « Village (Commune) » deja
+    // en place reste telle quelle : le wiki demande de ne pas la vider a la main (transfert par Waze).
+    if (REF.communePartout) {
+      // `agglo` precise l'endroit (voir `villeDuTrace`) : `nomCommune` est alors « Lomme (Lille) » dans une
+      // commune deleguee ou associee, et `base` le nom de la commune actuelle.
+      const deja = ((nam.primary && nam.primary.cityName) || '').trim();
+      const a = agglo || {}, pareil = v => normSansAccent(v) === normSansAccent(deja);
+      const village = estVillageDe(deja, a.base || nomCommune) && !(a.officielles || []).some(pareil);
+      // « Puyrénier (Brantôme-en-Périgord) » pour « Puyrenier (Brantôme en Périgord) » : la meme ville, ecrite
+      // autrement dans Waze. La reclamer enverrait vers une ville qui n'existe pas ; le renommage revient au staff.
+      const autrementEcrite = nomCommune !== (a.base || nomCommune) && ancienneARenommer(deja, nomCommune);
+      if (a.garder || village || autrementEcrite) return { ville: deja, doute: null };
+      return { ville: nomCommune, doute: a.nonLues ? 'communes déléguées et associées non lues : vérifie que ' +
+               'ce segment n\'est pas dans l\'une d\'elles' : null };
+    }
     if (!agglo || !agglo.rattache) return { ville: nomCommune, doute: null };
     const villeSeg = nam.primary.cityName ||
                      (nam.alts.find(a => a.cityName) || {}).cityName || '';
@@ -4165,6 +4209,97 @@
              'impossible d\'en déduire le nom du village' };
   }
 
+  // ---------------------------------------------------------------------------
+  // COMMUNES DELEGUEES ET ASSOCIEES (2.63.00) — elles gardent leur ville, « Lomme (Lille) » (decision
+  // du 29/12/2026). Les contours viennent de geo.api.gouv.fr, une requete par commune analysee.
+  // ⚠️ Une lecture ratee se DIT (`erreur`) : sinon Lomme passerait pour Lille sans que rien ne le montre.
+  // ---------------------------------------------------------------------------
+  let anciennes = { code: null, liste: [], erreur: null };
+
+  /** Le meme nom aux accents, tirets et espaces pres ? PURE. */
+  function memesLettres(a, b) {
+    const l = v => normSansAccent(v).replace(/[^a-z0-9]/g, '');
+    return l(a) === l(b);
+  }
+
+  /**
+   * « Hellemmes-Lille » pour « Hellemmes-Lille (Lille) », ou une autre ecriture du meme nom : la ville est la bonne, c'est
+   * son NOM que le staff doit reprendre, d'un coup. PURE.
+   */
+  function ancienneARenommer(ville, attendue) {
+    return !!ville && (memesLettres(ville, attendue) || memesLettres(ville, attendue.replace(/ \([^()]+\)$/, '')));
+  }
+
+  /** Nom Waze d'une ancienne commune : la forme a parentheses, sauf si elle a le nom de la commune. PURE. */
+  function nomVilleAncienne(nom, nomCommune) {
+    return normSansAccent(nom) === normSansAccent(nomCommune) ? nomCommune : REF.formatVillage(nom, nomCommune);
+  }
+
+  async function chargerAnciennes(commune, prog) {
+    if (!REF.communePartout) { anciennes = { code: commune.code, liste: [], erreur: null }; return; }
+    if (anciennes.code === commune.code && !anciennes.erreur) return;
+    try {
+      const j = JSON.parse(await telecharger('https://geo.api.gouv.fr/communes_associees_deleguees?chefLieu=' +
+        encodeURIComponent(commune.code) + '&fields=nom,code,type,contour&format=json', prog));
+      if (!Array.isArray(j)) throw new Error('réponse inattendue');
+      const vues = j.filter(c => c && c.nom && c.type !== 'commune-actuelle');
+      if (vues.some(c => !c.contour)) throw new Error('contour absent');
+      anciennes = { code: commune.code, erreur: null, liste: vues.map(c => ({
+        code: 'a' + c.code, geom: c.contour, bbox: bboxOf(c.contour), ville: nomVilleAncienne(c.nom, commune.nom) })) };
+    } catch (e) {
+      if (e && e.annulation) throw e;
+      log('communes déléguées et associées non lues', e);
+      anciennes = { code: commune.code, liste: [], erreur: e.message || String(e) };
+    }
+  }
+
+  /** La ville attendue en un point de la commune analysee. */
+  function villeDuPoint(p, nomCommune) {
+    const a = p && anciennes.liste.find(x => p[0] >= x.bbox[0] && p[0] <= x.bbox[2] && p[1] >= x.bbox[1] &&
+                                             p[1] <= x.bbox[3] && pointInGeom(p[0], p[1], x.geom));
+    return a ? a.ville : nomCommune;
+  }
+
+  /**
+   * La ville attendue pour un trace, et ce qu'il faut savoir pour ne pas se tromper pres d'une limite :
+   * `part` (part du trace dans cette ville), `longe` (il suit la limite d'une ancienne commune),
+   * `garder` (la ville deja portee est celle de l'autre cote : on ne tranche pas a la place de l'editeur).
+   */
+  function villeDuTrace(coords, nam, nomCommune, partCommune, seuil, commune) {
+    const agglo = { rattache: false, base: nomCommune, officielles: anciennes.liste.map(a => a.ville),
+                    garder: false, nonLues: !!anciennes.erreur };
+    const seul = { ville: nomCommune, part: 1, longe: false, agglo };
+    if (!anciennes.liste.length) return seul;
+    const b = bboxOf({ coordinates: coords }), M = 0.0002;
+    const proches = anciennes.liste.filter(a => a.bbox[0] - M <= b[2] && a.bbox[2] + M >= b[0] &&
+                                                a.bbox[1] - M <= b[3] && a.bbox[3] + M >= b[1]);
+    if (!proches.length) return seul;
+    const parts = new Map([[nomCommune, partCommune]]);
+    for (const a of proches) {
+      const d = partDedans(coords, (x, y) => pointInGeom(x, y, a.geom));
+      const part = d.total ? d.dans / d.total : (pointInGeom(coords[0][0], coords[0][1], a.geom) ? 1 : 0);
+      if (a.ville === nomCommune) continue;           // deja comptee dans la commune
+      parts.set(a.ville, part);
+      parts.set(nomCommune, parts.get(nomCommune) - part);
+    }
+    let ville = nomCommune, part = parts.get(nomCommune);
+    parts.forEach((v, k) => { if (v > part) { ville = k; part = v; } });
+    part = partCommune > 0 ? Math.min(1, part / partCommune) : part;
+    // Le bord EXTERIEUR (celui de la commune) n'est pas une limite entre deux de ses villes.
+    const longe = proches.some(a => partLeLongDeLaLimite(coords, a) >= seuil) &&
+                  !(commune && partLeLongDeLaLimite(coords, commune) >= seuil);
+    const deja = normSansAccent(((nam.primary && nam.primary.cityName) || '').trim());
+    agglo.garder = (longe || part < seuil) && deja !== normSansAccent(ville) &&
+      (deja === normSansAccent(nomCommune) || proches.some(a => normSansAccent(a.ville) === deja));
+    return { ville, part, longe, agglo };
+  }
+
+  /** « Village (Commune) » de CETTE commune, au format du pays ? PURE (lit REF). */
+  function estVillageDe(ville, nomCommune) {
+    const m = String(ville || '').trim().match(REF.reVillageDansVille);
+    return !!m && normSansAccent(ville.trim()) === normSansAccent(REF.formatVillage(m[1].trim(), nomCommune));
+  }
+
   function expectedNaming(nam, agglo, nomCommune, opts) {
     // ⚠️⚠️ UN NOM COMPOSITE « Dxxx - Nom de la route » NE DOIT JAMAIS SERVIR DE
     // CIBLE (corrige en v2.14, defaut vu en live a Saint-Laurent-des-Arbres).
@@ -4183,6 +4318,8 @@
     // le numero — et le ⚡ l'ecrivait, effacant la D980 du segment. On le scinde donc en ses deux
     // morceaux, et les cas C/R/H ci-dessous les rangent comme s'ils etaient deja separes.
     const nettoyer = e => {
+      // 2.63.00 : « N136 - Rocade Ouest » est le format EXIGE d'une rocade, on ne le scinde pas.
+      if (REF.communePartout && formatRocade(e.name)) return [e];
       const m = (e.name || '').match(REF.reNomComposite);
       return m ? [{ name: m[1].replace(/\s+/g, ''), cityName: e.cityName,
                     signText: e.signText, signType: e.signType },
@@ -4256,13 +4393,23 @@
     // H : le ⚡ lui ajoutait « N165 / commune » en alternatif, une ville que la regle interdit sur
     // une autoroute. `opts.autoroute` vient du type ; a defaut de nom en Axx, son numero de route
     // tient lieu de nom d'autoroute.
-    const auto = entries.find(e => REF.reAutoroute.test((e.name || '').trim())) ||
-                 ((opts && opts.autoroute) ? routes[0] || null : null);
+    // 2.63.00 — commune partout : « c'est le TYPE du segment qui decide, pas la lettre du numero ».
+    // Type Autoroute ⇒ jamais de ville, meme sans numero ; autre type nomme « A9 » ⇒ regle commune,
+    // avec un doute (c'est peut-etre le type qui est faux), donc jamais corrige en lot.
+    const nomAuto = entries.find(e => REF.reAutoroute.test((e.name || '').trim()));
+    const parType = !!(opts && opts.autoroute);
+    if (REF.communePartout && nomAuto && !parType) {
+      doute = (doute ? doute + ' ; ' : '') + 'numéro d\'autoroute sur un segment qui n\'est pas de type ' +
+              'Autoroute : vérifie d\'abord le type';
+    }
+    const auto = REF.communePartout
+      ? (parType ? nomAuto || routes[0] || nam.primary : null)
+      : nomAuto || (parType ? routes[0] || null : null);
     if (auto) {
       return {
         cas: 'A', strict: true, doute,
         primary: P(auto.name, ''),
-        alts: nam.alts.filter(a => a.name && a.name.trim() !== auto.name.trim())
+        alts: nam.alts.filter(a => a.name && a.name.trim() !== (auto.name || '').trim())
                       .map(a => P(a.name, ''))
       };
     }
@@ -4272,6 +4419,13 @@
       const v = va.ville;
       if (va.doute) doute = (doute ? doute + ' ; ' : '') + va.doute;
       const s = agglo.rattache ? 'R' : 'C';
+      // 2.63.00 — commune partout : D/N/M/T en alternatif SANS ville, numero communal AVEC la commune.
+      // Un « D12 / Commune » deja en place est TOLERE : le redresser ne servirait a rien.
+      if (nomRue && route && REF.communePartout) {
+        return fin({ cas: 'C1', primary: P(nomRue.name, v),
+                     alts: [P(route.name, isCommunale(route) ? v : '')],
+                     tolere: [P(route.name, nomCommune), P(route.name, v), P(route.name, agglo.base || nomCommune)], doute });
+      }
       if (nomRue && route) return fin({ cas: s + '1', primary: P(nomRue.name, v), alts: [P(route.name, v)], doute });
       if (nomRue)          return fin({ cas: s + '2', primary: P(nomRue.name, v), alts: [], doute });
       if (route)           return fin({ cas: s + '4', primary: P(route.name, v), alts: [], doute });
@@ -4320,6 +4474,7 @@
    * une correction qui ABIMAIT le nommage.
    */
   const estNumero = e => REF.reRoute.test((e.name || '').trim());
+  const numeroNu = t => String(t || '').replace(/\s+/g, '').toUpperCase();
   const sansCartouche = e => !(e.signText && e.signText.trim()) || e.signType == null;
   /**
    * ⚠️⚠️ PROPOSITION « CARTOUCHE SUR LE NOM DE RUE, HORS AGGLOMERATION » COUPEE
@@ -4332,6 +4487,8 @@
    * la regle jusqu'au 11/10 (Discuss 413213). Les fonctions restent en place,
    * testees : on rebranchera selon la decision, pas avant.
    */
+  // 2.63.00 : tranché le 24/12/2026 pour la France — l'écusson va aussi sur le nom principal quand
+  // TOUS les segments de la voie sont sur la même Dxxx. C'est `REF.communePartout` qui l'ouvre.
   const CARTOUCHE_SUR_RUE_HORS_AGGLO = false;
 
   function verifierCartouches(nam) {
@@ -4630,7 +4787,9 @@
             .some(x => x !== e && (x.name || '').trim().toLowerCase() === nomSeul.toLowerCase());
           ecarts.push({ champ: 'numéro collé au nom' + ou, avant: nom,
             apres: i === 0
-              ? nomSeul + ' — le numéro va en alternatif (ou en principal hors agglomération), jamais collé au nom'
+              ? nomSeul + (REF.communePartout
+                  ? ' — le numéro va en alternatif, jamais collé au nom'
+                  : ' — le numéro va en alternatif (ou en principal hors agglomération), jamais collé au nom')
               : (dejaLa
                   ? '⚠️ à SUPPRIMER à la main : « ' + nomSeul + ' » est déjà présent, ce nom en est un doublon (ancienne règle)'
                   : '⚠️ à corriger à la main en « ' + nomSeul + ' » : le script ne sait pas retirer un nom alternatif') });
@@ -4686,18 +4845,39 @@
     return ajouts.length ? Object.assign({}, exp, { alts: (exp.alts || []).concat(ajouts) }) : exp;
   }
 
+  /**
+   * Commune partout (2.63.00) : une voie qui LONGE la limite dessert deux communes, et rien ne dit
+   * laquelle passe en principal. Si le principal porte deja la voisine, on le garde, et c'est NOTRE
+   * commune qu'on demande en alternatif, avec le meme nom.
+   * PURE.
+   */
+  function cibleMitoyenne(nam, exp, nomCommune, voisines) {
+    const ville = ((nam.primary && nam.primary.cityName) || '').trim();
+    if (!ville || exp.cas === 'A') return exp;
+    if (!(voisines || []).some(v => normSansAccent(v) === normSansAccent(ville))) return exp;
+    const nom = exp.primary.name;
+    return Object.assign({}, exp, {
+      primary: { name: nom, cityName: ville },
+      alts: (nom ? [{ name: nom, cityName: nomCommune }] : []).concat(exp.alts || [])
+    });
+  }
+
   function diffNaming(nam, exp) {
     const ecarts = [];
     if (key(nam.primary) !== key(exp.primary)) {
       ecarts.push({ champ: 'principal', avant: fmt(nam.primary), apres: fmt(exp.primary) });
     }
     const cur = nam.alts.map(key), tgt = exp.alts.map(key);
-    for (const a of exp.alts) if (!cur.includes(key(a))) ecarts.push({ champ: 'alt manquant', avant: '—', apres: fmt(a) });
+    // `tolere` : variantes admises d'un alternatif attendu (meme nom, autre ville).
+    const tolere = (exp.tolere || []).filter(t => cur.includes(key(t)));
+    const admis = a => cur.includes(key(a)) || tolere.some(t => t.name === a.name);
+    for (const a of exp.alts) if (!admis(a)) ecarts.push({ champ: 'alt manquant', avant: '—', apres: fmt(a) });
     // Un nom alternatif surnumeraire est souvent LEGITIME (nom d'usage, ancien
     // nom, voie a deux villes). On ne le signale que sur demande explicite —
     // sauf regle stricte (autoroute), ou une ville en alternatif est une faute.
     if (options.altEnTrop || exp.strict) {
-      for (const a of nam.alts) if (!tgt.includes(key(a))) ecarts.push({ champ: 'alt en trop', avant: fmt(a), apres: '—' });
+      const tolKeys = tolere.map(key);
+      for (const a of nam.alts) if (!tgt.includes(key(a)) && !tolKeys.includes(key(a))) ecarts.push({ champ: 'alt en trop', avant: fmt(a), apres: '—' });
     }
     return ecarts;
   }
@@ -4758,6 +4938,115 @@
     //    « numeri civici ». Un editeur doit retrouver les mots de SA doc.
     // ⏳ A faire relire par Silvio avant publication.
     it: {
+      // ── 2.63.00 : la commune partout (France) ───────────────────────────────
+      '<b>Rocades</b>':
+        '<b>Tangenziali</b>',
+      'De type « Autoroute, voie express » : <b>jamais</b> de ville. D\'un autre type : la commune, comme les autres voies.':
+        'Di tipo « Autostrada, superstrada »: <b>mai</b> la città. Di un altro tipo: il comune, come le altre vie.',
+      'qui est fausse, pas le zonage.':
+        'che è sbagliato, non la zonizzazione.',
+      'qui est fausse.':
+        'che è sbagliato.',
+      'à regarder ·':
+        'da guardare ·',
+      'à regarder.':
+        'da guardare.',
+      'numéro(s) sur une voie dont le nom principal est un numéro de route, dont':
+        'numero/i civico/i su una strada il cui nome principale è un numero di strada, di cui',
+      'numéro sur une voie nommée « Dxxx » ici — le contrôle a bien tourné, cette commune n\'a pas le cas.':
+        'numero civico su una strada chiamata « Dxxx » qui — il controllo è stato eseguito, questo comune non ha il caso.',
+      'Ville « Village (Commune) » : elle sera transférée par Waze. Laissés tels quels.':
+        'Città « Village (Commune) »: sarà trasferita da Waze. Lasciati come sono.',
+      '<b>Le cœur de la règle française :</b> tout segment porte la commune où il se trouve.':
+        '<b>Il cuore della regola francese:</b> ogni segmento porta il comune in cui si trova.',
+      '<b>Voie nommée</b>':
+        '<b>Via con nome</b>',
+      'Le nom <b>principal</b> porte le nom de voie <b>et la commune</b>, du bourg à la rase campagne. Le numéro de route va en <b>alternatif</b> : D, N, M ou T <b>sans ville</b>, numéro communal (C, CV, VC…) <b>avec la commune</b>.':
+        'Il nome <b>principale</b> porta il nome della via <b>e il comune</b>, dal paese all\'aperta campagna. Il numero di strada va in <b>alternativo</b>: D, N, M o T <b>senza città</b>, numero comunale (C, CV, VC…) <b>con il comune</b>.',
+      '<b>Numéro sans nom de voie</b>':
+        '<b>Numero senza nome di via</b>',
+      'Le numéro passe en <b>principal</b>, avec la commune : <span class="agn-aide-ex">D12 / Commune</span>.':
+        'Il numero passa in <b>principale</b>, con il comune: <span class="agn-aide-ex">D12 / Comune</span>.',
+      '<b>Ni nom ni numéro</b>':
+        '<b>Senza nome e senza numero</b>',
+      '« Aucune » rue, avec la commune.':
+        '« Nessuna » via, con il comune.',
+      '<b>Autoroute, voie express</b>':
+        '<b>Autostrada, superstrada</b>',
+      'C\'est le <b>type du segment</b> qui décide, pas la lettre du numéro : jamais de ville, et pas de coupe à la limite de commune.':
+        'Decide il <b>tipo del segmento</b>, non la lettera del numero: mai la città, e nessun taglio al confine comunale.',
+      '<b>Limite de commune</b>':
+        '<b>Confine comunale</b>',
+      'Une voie qui la <b>traverse</b> se coupe à la limite. Une voie qui la <b>longe</b> porte la seconde commune en alternatif, avec le même nom.':
+        'Una via che lo <b>attraversa</b> si taglia al confine. Una via che lo <b>costeggia</b> porta il secondo comune in alternativo, con lo stesso nome.',
+      '<b>Commune déléguée ou associée</b>':
+        '<b>Comune delegato o associato (Francia)</b>',
+      'Elle garde sa ville, avec la commune actuelle entre parenthèses :':
+        'Mantiene la sua città, con il comune attuale tra parentesi:',
+      '. WNA lit ses limites et propose cette ville. Si elle a le même nom que la commune actuelle, on écrit ce nom seul.':
+        '. WNA legge i suoi confini e propone questa città. Se ha lo stesso nome del comune attuale, si scrive solo quel nome.',
+      '<b>Village (Commune)</b>':
+        '<b>Village (Comune)</b>',
+      'Pour un village ou un hameau, on n\'en crée plus. Celles qui existent encore seront transférées par Waze : <b>ne les renomme pas et ne les vide pas à la main</b>. WNA les laisse telles quelles.':
+        'Per una frazione non se ne creano più. Quelle che esistono ancora saranno trasferite da Waze: <b>non rinominarle e non svuotarle a mano</b>. WNA le lascia come sono.',
+      '<b>Cartouche</b>':
+        '<b>Scudetto</b>',
+      '⚠️ <b>Cartouche sur le nom principal : vérifie toute la rue avant de le mettre.</b> L\'appli n\'affiche que le cartouche du nom principal, et il s\'applique à <b>tous</b> les segments qui portent le même nom de rue dans la commune, même à une petite rue voisine qui n\'est pas sur la route.<br>• <b>Tous</b> les segments sont sur la même Dxxx : WNA propose de le poser.<br>• <b>Un seul</b> n\'y est pas : ne le mets pas. S\'il y est déjà, WNA signale les segments en cause dans un groupe à part, en tête de liste, sans rien corriger.<br>• Tu ajoutes un segment à une rue qui a déjà un cartouche : relance l\'analyse.':
+        '⚠️ <b>Scudetto sul nome principale: verifica tutta la via prima di metterlo.</b> L\'app mostra solo lo scudetto del nome principale, che vale per <b>tutti</b> i segmenti con lo stesso nome di via nel comune, anche per una stradina vicina che non è sulla strada numerata.<br>• <b>Tutti</b> i segmenti sono sulla stessa Dxxx: WNA propone di metterlo.<br>• <b>Uno solo</b> non lo è: non metterlo. Se c\'è già, WNA segnala i segmenti in causa in un gruppo a parte, in cima alla lista, senza correggere nulla.<br>• Aggiungi un segmento a una via che ha già uno scudetto: rilancia l\'analisi.',
+      'Quand <b>tous</b> les segments d\'une voie nommée sont sur la même Dxxx, son cartouche va aussi sur le nom principal.':
+        'Quando <b>tutti</b> i segmenti di una via con nome sono sulla stessa Dxxx, il suo scudetto va anche sul nome principale.',
+      '<b>Jamais de ville</b>, ni en principal ni en alternatif, pour tout segment de type « Autoroute, voie express ».<br> À cheval sur une limite de commune, il <b>ne se coupe pas</b> : les deux moitiés seraient identiques. Le bilan les compte à part (<span class="agn-aide-ex">n autoroute(s) sans coupe</span>), et <b>leur nom reste audité</b>.':
+        '<b>Mai la città</b>, né in principale né in alternativo, per ogni segmento di tipo « Autostrada, superstrada ».<br> A cavallo di un confine comunale, <b>non si taglia</b>: le due metà sarebbero identiche. Il bilancio li conta a parte (<span class="agn-aide-ex">n autostrada/e senza taglio</span>), e <b>il loro nome resta verificato</b>.',
+      'Sans nom, avec la commune.':
+        'Senza nome, con il comune.',
+      '🏘 Sélection rapide : avec ou sans commune':
+        '🏘 Selezione rapida: con o senza comune',
+      '<b>🏘 Avec commune</b>':
+        '<b>🏘 Con comune</b>',
+      '<b>🌾 Sans commune</b>':
+        '<b>🌾 Senza comune</b>',
+      '🏘 Avec commune':
+        '🏘 Con comune',
+      '🌾 Sans commune':
+        '🌾 Senza comune',
+      'Les segments dont le nom principal porte la commune. Le format <b>Village (Commune)</b> compte aussi.':
+        'I segmenti il cui nome principale porta il comune. Conta anche il formato <b>Village (Commune)</b>.',
+      'Les segments dont le nom principal ne porte <b>aucune</b> ville : ceux qui suivent encore l\'ancienne règle, et les voies qui n\'en portent jamais (autoroutes, bretelles, voies ferrées).':
+        'I segmenti il cui nome principale non porta <b>alcuna</b> città: quelli che seguono ancora la vecchia regola, e le vie che non ne portano mai (autostrade, rampe, ferrovie).',
+      '<b>Nommage : la commune partout</b>':
+        '<b>Denominazione: il comune ovunque</b>',
+      'Le cœur : tout segment porte sa commune, avec le nom de voie en principal et le numéro de route en alternatif. Les autoroutes et voies express n\'en portent pas.<br>Un segment <b>sans commune en principal</b> suit le plus souvent l\'ancienne règle hors agglomération : il a son propre groupe, à reprendre au fil de tes éditions. Un alternatif <span class="agn-aide-ex">D12 / Commune</span> déjà en place est accepté.<br>Les parkings et les voies privées ne sont regardés que si tu coches « Inclure parkings et voies privées ».':
+        'Il cuore: ogni segmento porta il suo comune, con il nome della via in principale e il numero di strada in alternativo. Autostrade e superstrade non ne portano.<br>Un segmento <b>senza comune in principale</b> segue per lo più la vecchia regola fuori dal centro abitato: ha il suo gruppo, da riprendere man mano che modifichi. Un alternativo <span class="agn-aide-ex">D12 / Commune</span> già presente è accettato.<br>Parcheggi e strade private si guardano solo se spunti « Includi parcheggi e strade private ».',
+      'Un numéro de route (Dxxx, Nxxx, Cxxx) doit porter son écusson. Si <b>tous</b> les segments d\'une voie nommée sont sur la même Dxxx, le cartouche va aussi sur son nom principal ; un seul segment hors de la Dxxx, et on ne le pose pas.':
+        'Un numero di strada (Dxxx, Nxxx, Cxxx) deve portare il suo scudetto. Se <b>tutti</b> i segmenti di una via con nome sono sulla stessa Dxxx, lo scudetto va anche sul nome principale; basta un segmento fuori dalla Dxxx, e non si mette.',
+      '« D980 - Route de… » est <b>interdit</b> : le numéro va en alternatif, jamais collé au nom.':
+        '« D980 - Route de… » è <b>vietato</b>: il numero va in alternativo, mai attaccato al nome.',
+      'Règle française : <b>le numéro va sur le segment</b> (HN), partout. Un <b>lieu résidentiel</b> (RPP) reste l\'exception : entrée sur une autre voie que l\'adresse, numéro refusé parce qu\'une rue du même nom le porte déjà, adresse sur un giratoire. Le script montre donc les RPP à regarder.':
+        'Regola francese: <b>il numero civico va sul segmento</b> (HN), ovunque. Un <b>luogo residenziale</b> (RPP) resta l\'eccezione: ingresso su una via diversa dall\'indirizzo, numero rifiutato perché una via con lo stesso nome lo porta già, indirizzo su una rotatoria. Lo script mostra quindi gli RPP da guardare.',
+      'Un RPP qui porte une ville de village n\'est pas signalé : elle sera transférée par Waze. Il est compté dans le bilan.':
+        'Un RPP che porta una città di frazione non viene segnalato: sarà trasferita da Waze. È contato nel bilancio.',
+      '<b>RPP à vérifier</b>':
+        '<b>RPP da verificare</b>',
+      'Sans commune en principal (ancienne règle)':
+        'Senza comune in principale (vecchia regola)',
+      'Nommage (commune, nom, numéro de route)':
+        'Denominazione (comune, nome, numero di strada)',
+      'RPP à vérifier (le numéro va sur le segment)':
+        'RPP da verificare (il numero civico va sul segmento)',
+      'numéro d\'autoroute sur un segment qui n\'est pas de type Autoroute : vérifie d\'abord le type':
+        'numero di autostrada su un segmento che non è di tipo Autostrada: verifica prima il tipo',
+      'Nommage : la commune partout (cœur)':
+        'Denominazione: il comune ovunque (nucleo)',
+      'Giratoires : sans nom, avec la commune':
+        'Rotatorie: senza nome, con il comune',
+      'POI résidentiels (RPP) à vérifier':
+        'Luoghi residenziali (RPP) da verificare',
+      'POI résidentiel à vérifier':
+        'Luogo residenziale da verificare',
+      'Sélectionne, parmi les segments affichés, ceux qui portent la commune en nom principal. Ne porte que sur ce qui est chargé à l\'écran.':
+        'Seleziona, tra i segmenti mostrati, quelli che portano il comune nel nome principale. Riguarda solo ciò che è caricato sullo schermo.',
+      'Sélectionne, parmi les segments affichés, ceux dont le nom principal ne porte AUCUNE commune : ancienne règle, ou voies qui n\'en portent jamais (autoroutes, bretelles, voies ferrées). Ne porte que sur ce qui est chargé à l\'écran.':
+        'Seleziona, tra i segmenti mostrati, quelli il cui nome principale non porta ALCUN comune: vecchia regola, o vie che non ne portano mai (autostrade, rampe, ferrovie). Riguarda solo ciò che è caricato sullo schermo.',
       // ── Libelles des controles ──────────────────────────────────────────
       'Nommage dentro / fuori il centro abitato (cœur)':
         'Denominazione dentro / fuori il centro abitato (nucleo)',
@@ -4918,16 +5207,10 @@
         '<b>Il cuore della regola francese:</b> è la zona a decidere tutto.',
       '<b>En agglomération</b>':
         '<b>Nel centro abitato</b>',
-      'Le nom <b>principal</b> porte le nom de rue <b>et la ville</b>. Le numéro de route (Dxxx…) passe en <b>alternatif</b>.':
-        'Il nome <b>principale</b> porta il nome della via <b>e la città</b>. Il numero di strada (Dxxx…) passa in <b>alternativo</b>.',
       '<b>Hors agglomération</b>':
         '<b>Fuori dal centro abitato</b>',
       'Le nom <b>principal</b> porte le numéro de route, <b>sans ville</b>. Le nom de rue et la ville vivent en <b>alternatif</b>.':
         'Il nome <b>principale</b> porta il numero di strada, <b>senza città</b>. Il nome della via e la città vivono in <b>alternativo</b>.',
-      'Panneaux d\'entrée (EB10) et de sortie (EB20) d\'agglomération. Une commune peut contenir plusieurs agglomérations.':
-        'Cartelli di ingresso (EB10) e di uscita (EB20) del centro abitato. Un comune può contenerne diversi.',
-      'Format <span class="agn-aide-ex">Village (Commune)</span> : une ancienne commune, ou un village (environ 200 habitants autour d\'un centre : église, place, commerces). ⚠️ Un <b>hameau</b> ou un <b>lieu-dit</b> reste hors agglomération, même avec des panneaux. Des repères, pas un seuil : en cas de doute, un <b>Local Champ</b> ou un <b>Country Manager</b> tranche.':
-        'Formato <span class="agn-aide-ex">Village (Commune)</span>: un ex comune, o un villaggio (circa 200 abitanti intorno a un centro: chiesa, piazza, negozi). ⚠️ Un <b>hameau</b> (borgata) o un <b>lieu-dit</b> (località) resta fuori dal centro abitato, anche con i cartelli. Sono indicazioni, non una soglia: in caso di dubbio decide un <b>Local Champ</b> o un <b>Country Manager</b>.',
       '<b>Écrire le nom :</b>':
         '<b>Scrivere il nome:</b>',
       'Le nom <b>officiel et complet</b>. En cas de désaccord entre sources, <b>le panneau de signalisation prime</b> sur le cadastre et les plans ; les autres noms officiels peuvent aller en alternatif.':
@@ -4956,8 +5239,8 @@
         '<b>Mai la città</b>, né in principale né in alternativo, <b>qualunque sia la zona attraversata</b> — è una regola sistematica, senza eccezioni.<br> ⭐ <b>Conseguenza, dalla v2.37:</b> un\'autostrada a cavallo di un confine <b>non viene più segnalata « da tagliare »</b>, né sul confine comunale, né al cartello di centro abitato. Si taglia perché ogni metà porti la denominazione del <b>suo</b> comune; qui le due metà sarebbero identiche all\'originale. Il bilancio le conta a parte (<span class="agn-aide-ex">n autoroute(s) sans coupe</span>), e <b>il loro nome resta verificato</b>.',
       '<b>Rocades, périphériques</b>':
         '<b>Tangenziali, circonvallazioni</b>',
-      '<b>Hors agglomération par nature</b> : jamais de ville, ni en principal ni en alternatif. Nommage comme les autoroutes, avec un suffixe <b>uniquement si la voie s\'appelle ainsi</b> — intérieure/extérieure ou orientation — séparé par <b>espace tiret espace</b> : <span class="agn-aide-ex">A86 - Intérieure</span>, <span class="agn-aide-ex">N136 - Rocade Ouest</span>. Seule exception : le périphérique parisien (<span class="agn-aide-ex">Périphérique Intérieur</span>).<br> ⭐ <b>Ce qui identifie une rocade pour WNA, c\'est le cartouche « Rocade »</b>, pas son nom. À défaut, il se rabat sur le nom ou le format — et <b>affiche le doute</b>.':
-        '<b>Fuori dal centro abitato per natura</b>: mai la città, né in principale né in alternativo. Denominazione come le autostrade, con un suffisso <b>solo se la strada si chiama davvero così</b> — interna/esterna o orientamento — separato da <b>spazio trattino spazio</b>: <span class="agn-aide-ex">A86 - Intérieure</span>, <span class="agn-aide-ex">N136 - Rocade Ouest</span>. Unica eccezione: la circonvallazione di Parigi (<span class="agn-aide-ex">Périphérique Intérieur</span>).<br> ⭐ <b>Ciò che identifica una tangenziale per WNA è lo scudetto « Rocade »</b>, non il suo nome. In mancanza, ripiega sul nome o sul formato — e <b>mostra il dubbio</b>.',
+      'De type « Autoroute, voie express » : <b>jamais de ville</b>. D\'un autre type : <b>avec la commune</b>, comme les autres voies. Un suffixe <b>uniquement si la voie s\'appelle ainsi</b> — intérieure/extérieure ou orientation — séparé par <b>espace tiret espace</b> : <span class="agn-aide-ex">A86 - Intérieure</span>, <span class="agn-aide-ex">N136 - Rocade Ouest</span>. Seule exception : le périphérique parisien (<span class="agn-aide-ex">Périphérique Intérieur</span>).<br> ⭐ <b>Ce qui identifie une rocade pour WNA, c\'est le cartouche « Rocade »</b>, pas son nom. À défaut, il se rabat sur le nom ou le format — et <b>affiche le doute</b>.':
+        'Di tipo « Autostrada, superstrada »: <b>mai la città</b>. Di un altro tipo: <b>con il comune</b>, come le altre vie. Un suffisso <b>solo se la strada si chiama davvero così</b> — interna/esterna o orientamento — separato da <b>spazio trattino spazio</b>: <span class="agn-aide-ex">A86 - Intérieure</span>, <span class="agn-aide-ex">N136 - Rocade Ouest</span>. Unica eccezione: la circonvallazione di Parigi (<span class="agn-aide-ex">Périphérique Intérieur</span>).<br> ⭐ <b>Ciò che identifica una tangenziale per WNA è lo scudetto « Rocade »</b>, non il suo nome. In mancanza, ripiega sul nome o sul formato — e <b>mostra il dubbio</b>.',
       '<b>Bretelles</b>':
         '<b>Rampe</b>',
       '<b>Jamais de ville.</b> Entrée d\'autoroute : <span class="agn-aide-ex">A4: Reims</span> — deux-points <b>collé au numéro, espacé de la direction</b>, et <b>une seule</b> direction, la première du panneau. Entrée de rocade : le nom de route seul (<span class="agn-aide-ex">Périphérique Ouest</span>). Sortie numérotée : <span class="agn-aide-ex">Sortie 18: Valensole</span>, ou <span class="agn-aide-ex">Sortie 47</span> seule ; <b>le nom de l\'échangeur s\'ignore</b>. Sortie sans numéro de route : <span class="agn-aide-ex">&gt; Orsay</span>. Une <b>seconde direction</b> ne s\'ajoute qu\'en cas d\'ambiguïté sur le panneau : <span class="agn-aide-ex">D118: Chartres / Villejust</span>.<br>⚠️ Une bretelle <b>sans nom</b> est <b>correcte</b> : elle hérite du segment suivant.<br> <b>Ce que WNA contrôle ici :</b> l\'espacement du « : », une direction qui serait un numéro de route, un double numéro — et, depuis la v2.32, <b>les règles d\'écriture ordinaires</b> (majuscule, abréviations, dictionnaire), auxquelles une bretelle n\'échappe pas.':
@@ -5075,8 +5358,6 @@
         '<b>Scudetti</b>',
       'Un numéro de route (Dxxx, Nxxx, Cxxx) doit porter son écusson. ⚠️ En agglomération, <b>aucun cartouche sur un nom de rue en principal</b>.':
         'Un numero di strada (Dxxx, Nxxx, Cxxx) deve portare il suo scudetto. ⚠️ Nel centro abitato, <b>nessuno scudetto su un nome di via in principale</b>.',
-      '<b>Bretelles · Rocades</b>':
-        '<b>Rampe · Tangenziali</b>',
       'Ne portent <b>jamais</b> de ville.':
         'Non portano <b>mai</b> la città.',
       '<b>Voies ferrées, pistes, ferries</b>':
@@ -5349,8 +5630,8 @@
         'Lo script aspetta di essere sicuro del <b>paese guardato</b> prima di applicarne le regole — applicarle altrove rovinerebbe la mappa. <b>Scegli un comune</b>: basta questo. Altrimenti, ingrandisci a 14 o più.',
       '<b>Numéros non chargés</b>':
         '<b>Numeri civici non caricati</b>',
-      'WME ne descend les numéros de rue qu\'<b>à partir du zoom 18</b>. La conversion cadre elle-même la carte pour les faire venir.':
-        'WME scarica i numeri civici solo <b>a partire dallo zoom 18</b>. La conversione inquadra da sé la mappa per farli arrivare.',
+      'WME ne descend les numéros de rue qu\'<b>à partir du zoom 18</b>.':
+        'WME scarica i numeri civici solo <b>a partire dallo zoom 18</b>.',
       '<b>POI résidentiels absents</b>':
         '<b>Luoghi residenziali assenti</b>',
       'Ils ne sont servis qu\'à partir du <b>zoom 17</b> — d\'où la voie rapide, qui ne dépend pas du zoom.':
@@ -5563,9 +5844,9 @@
         'Riduci',
       'Fermer':
         'Chiudi',
-      'Contours, commune, agglomération':
+      'Contours et commune à traiter':
         'Confini, comune, centro abitato',
-      'Les écarts de nommage des segments (agglomération, cartouches, rédaction)':
+      'Les écarts de nommage des segments (commune, cartouches, rédaction)':
         'Le difformità di denominazione dei segmenti (centro abitato, scudetti, redazione)',
       'Les écarts de numérotation : numéros de rue et POI résidentiels':
         'Le difformità di numerazione: numeri civici e luoghi residenziali',
@@ -5600,8 +5881,8 @@
         'Scudetti delle Dxxx / Nxxx / Cxxx',
       'Bretelles : jamais de ville':
         'Rampe: mai la città',
-      'Rocades et périphériques : jamais de ville':
-        'Tangenziali e circonvallazioni: mai la città',
+      'Rocades et périphériques de type autoroute : jamais de ville':
+        'Tangenziali e circonvallazioni di tipo autostrada: mai la città',
       'Abréviations interdites (Av., Bd., Rte...)':
         'Abbreviazioni vietate (Av., Bd., Rte...)',
       'Contractions interdites (St-, R. Poincaré)':
@@ -5637,12 +5918,8 @@
         'Strade comunali: forma abbreviata (C6, non « Voie Communale n°6 »)',
       'Rédaction : dictionnaire communautaire FR (WME Check Road Name)':
         'Redazione: dizionario della comunità FR (WME Check Road Name)',
-      'Numéros de rue (HN) hors agglomération':
-        'Numeri civici (HN) fuori dal centro abitato',
       'Mesure : numéros posés sur une voie nommée « D/N/C… » (pas une règle)':
         'Misura: numeri civici su una strada denominata « D/N/C… » (non è una regola)',
-      'POI résidentiels en agglomération (à vérifier)':
-        'Luoghi residenziali nel centro abitato (da verificare)',
       'POI : commune différente du contour INSEE (à vérifier)':
         'Luoghi: comune diverso dal confine INSEE (da verificare)',
       // ======================================================================
@@ -5766,7 +6043,7 @@
         "Riporta le due soglie all'80 %",
       "Inclure parkings et voies privées":
         "Includi parcheggi e strade private",
-      "Parkings et voies privées sont exclus par défaut : une absence de nom n'y est pas une anomalie. Les inclure les audite comme n'importe quelle voie (nom, rédaction, zone). ⚠️ Sans cocher, une ville en trop hors agglomération est signalée quand même : c'est une faute quel que soit le type de voie.":
+      "Parkings et voies privées sont exclus par défaut : une absence de nom n'y est pas une anomalie. Les inclure les audite comme n'importe quelle voie (nom, rédaction, zone). ⚠️ Sans cocher, une ville en trop hors agglomération est signalée quand même, dans les pays qui distinguent l'agglomération.":
         "Parcheggi e strade private sono esclusi per impostazione predefinita: la mancanza di un nome non vi è un'anomalia. Includerli li verifica come qualsiasi strada (nome, redazione, zona). ⚠️ Anche senza attivarlo, una città di troppo fuori dal centro abitato viene segnalata comunque: è un errore qualunque sia il tipo di strada.",
       "Signaler les noms alternatifs surnuméraires":
         "Segnala i nomi alternativi in eccesso",
@@ -5846,8 +6123,8 @@
         "Evidenzia sulla mappa i segmenti con anomalie",
       "Lister les écarts d'adressage dans l'onglet Numérotation":
         "Elenca le anomalie di indirizzo nella scheda Numerazione",
-      "Marquer les numéros de rue et POI en écart sur la carte : disque plein pour un numéro hors agglomération, anneau pour un RPP en agglomération":
-        "Segna sulla mappa i numeri civici e i luoghi con anomalie: disco pieno per un numero fuori dal centro abitato, anello per un RPP nel centro abitato",
+      "Marquer les numéros de rue et POI en écart sur la carte : disque plein pour un numéro, anneau pour un RPP":
+        "Segna sulla mappa i numeri civici e i luoghi con anomalie: disco pieno per un numero, anello per un RPP",
       "Lister les écarts d'adresse des vrais POI dans l'onglet POI":
         "Elenca le anomalie di indirizzo dei veri luoghi nella scheda Luoghi",
       "Marquer sur la carte les POI dont l'adresse est en écart":
@@ -5860,8 +6137,8 @@
         "Colora i segmenti e i punti con anomalie direttamente sulla mappa",
       "ℹ️ Disque et anneau":
         "ℹ️ Disco e anello",
-      "Numéro de rue hors agglo = disque plein · RPP en agglo = anneau.":
-        "Numero civico fuori dal centro abitato = disco pieno · RPP nel centro abitato = anello.",
+      "Numéro de rue = disque plein · RPP = anneau.":
+        "Numero civico = disco pieno · RPP = anello.",
       "Infobulle au survol":
         "Suggerimento al passaggio del mouse",
       "Affiche le détail de l'écart dans une infobulle quand la souris passe sur un segment ou un point signalé. À décocher si un autre script pose déjà sa propre infobulle au survol : les deux se recouvrent.":
@@ -5876,7 +6153,7 @@
         "Navigazione",
       "Guidage pas à pas":
         "Guida passo passo",
-      "Met en avant le geste suivant tant qu'il reste quelque chose à faire : choisir la commune, délimiter l'agglomération, lancer l'analyse. À décocher quand l'outil est dans les doigts.":
+      "Met en avant le geste suivant tant qu'il reste quelque chose à faire : choisir la commune, lancer l'analyse. À décocher quand l'outil est dans les doigts.":
         "Mette in evidenza il gesto successivo finché resta qualcosa da fare: scegliere il comune, delimitare il centro abitato, avviare l'analisi. Da disattivare quando lo strumento è ormai familiare.",
       "Cadrer sur le segment au clic":
         "Inquadra il segmento al clic",
@@ -6047,8 +6324,6 @@
         "capoluogo",
       "village ou ancienne commune":
         "villaggio o ex comune",
-      "En cas de doute, un <b>Local Champ</b> ou un <b>Country Manager</b> tranche.":
-        "In caso di dubbio decide un <b>Local Champ</b> o un <b>Country Manager</b>.",
       "— hors agglomération :":
         "— fuori dal centro abitato:",
       "⚠️ Assure-toi d'avoir tracé":
@@ -6090,6 +6365,8 @@
         'Da tagliare — ingresso nel centro abitato',
       'À couper — limite communale':
         'Da tagliare — confine comunale',
+      '⚠️ Cartouche sur une rue qui quitte la route':
+        '⚠️ Scudetto su una via che lascia la strada',
       'Cartouche seul (nommage bon)':
         'Solo scudetto (denominazione corretta)',
       'Rédaction du nom seule':
@@ -6222,6 +6499,12 @@
         '⚠ Analisi interrotta.',
       "Les reports ci-dessous sont ceux trouvés avant l'arrêt : la commune n'a pas été parcourue en entier.":
         "Le segnalazioni qui sotto sono quelle trovate prima dell'arresto: il comune non è stato percorso per intero.",
+      '⚠ Communes déléguées et associées non lues.':
+        '⚠ Comuni delegati e associati non letti.',
+      'Elles gardent leur ville, par exemple « Lomme (Lille) ». Vérifie la commune avant de corriger une ville, ou relance l\'analyse.':
+        'Mantengono la loro città, per esempio « Lomme (Lille) ». Verifica il comune prima di correggere una città, o rilancia l\'analisi.',
+      'limite d\'ancienne commune':
+        'confine di ex comune',
       '⚠ Lecture directe indisponible — analyse en mode dégradé.':
         '⚠ Lettura diretta non disponibile — analisi in modalità ridotta.',
       'La commune a été parcourue en déplaçant la carte, ce qui est beaucoup plus lent et peut manquer des objets en bordure.':
@@ -6248,8 +6531,6 @@
         '. Traccia il poligono mancante, poi rilancia.',
       'adresse':
         'indirizzo',
-      'qui est fausse, pas le zonage.':
-        'che è sbagliato, non la zonizzazione.',
       'Rien à tracer':
         'Niente da tracciare',
       // Fautes d'ecriture italiennes : le report affichait la CLE (« sigleEspace ») faute de libelle.
@@ -6501,6 +6782,7 @@
       (t, p, c, l) => p + ' % in ' + c + (l ? ' · segue il confine per il ' + l + ' %' : '')],
     [/^à couper au panneau d'entrée d'agglomération \(EB10\)$/, 'da tagliare al cartello di inizio centro abitato (EB10)'],
     [/^à couper sur la limite communale$/, 'da tagliare sul confine comunale'],
+    [/^à couper sur la limite de la commune déléguée ou associée$/, 'da tagliare sul confine del comune delegato o associato'],
     [/^à couper là où la voie quitte la limite communale$/, 'da tagliare dove la strada lascia il confine comunale'],
     [/^poser le cartouche (.+) sur le nom principal$/, 'applicare lo scudetto $1 sul nome principale'],
     [/^poser le cartouche (.+) sur ce nom alternatif$/, 'applicare lo scudetto $1 su questo nome alternativo'],
@@ -6526,6 +6808,8 @@
       'da scrivere nella forma abbreviata del cartello (troncato nella guida)'],
     [/^le « : » se colle au numéro et s'espace de la direction$/, 'i « : » si attaccano al numero e si staccano dalla direzione'],
     [/^la direction n'est admise que sur les bretelles$/, 'la direzione è ammessa solo sulle rampe'],
+    [/^(.+) — le numéro va en alternatif, jamais collé au nom$/,
+      '$1 — il numero va in alternativo, mai unito al nome'],
     [/^(.+) — le numéro va en alternatif \(ou en principal hors agglomération\), jamais collé au nom$/,
       '$1 — il numero va in alternativo (o in principale fuori dal centro abitato), mai unito al nome'],
     [/^⚠️ à SUPPRIMER à la main : « (.+) » est déjà présent, ce nom en est un doublon \(ancienne règle\)$/,
@@ -6603,6 +6887,10 @@
     [/^à cheval sur l'agglomération sans panneau d'entrée \((\d+) % dedans\) : la ville est laissée à ton appréciation$/,
       'a cavallo del centro abitato senza cartello di inizio ($1 % dentro): la città è lasciata alla tua valutazione'],
     [/^plusieurs numéros de route sur le segment$/, 'più numeri di strada sul segmento'],
+    [/^une partie de cette voie suit la limite de la commune : vérifie de quel côté elle se trouve$/,
+      'una parte di questa strada segue il confine del comune: verifica da che lato si trova'],
+    [/^communes déléguées et associées non lues : vérifie que ce segment n'est pas dans l'une d'elles$/,
+      'comuni delegati e associati non letti: verifica che questo segmento non sia in uno di essi'],
     [/^plusieurs noms de rue — noms alternatifs réels \?$/, 'più nomi di via — nomi alternativi reali?'],
     [/^village rattaché : aucune ville sur le segment, impossible d'en déduire le nom du village$/,
       'frazione: nessuna città sul segmento, impossibile dedurne il nome della frazione'],
@@ -6613,6 +6901,8 @@
     [/^adressé à « (.+) » — (commune voisine|communes voisines), alors que ce segment est dans (.+)$/,
       (t, a, v, c) => 'indirizzato a « ' + a + ' » — ' + (v === 'commune voisine' ? 'comune vicino' : 'comuni vicini') +
         ', mentre questo segmento è in ' + c],
+    [/^longe la limite avec « (.+) » : cette voie dessert les deux communes, garde leurs deux adresses$/,
+      'costeggia il confine con « $1 »: questa strada serve entrambi i comuni, conserva i loro due indirizzi'],
     [/^longe la limite avec « (.+) » : cette voie dessert les deux communes, son adresse est conservée en alternatif$/,
       'segue il confine con « $1 »: questa strada serve i due comuni, il suo indirizzo è conservato in alternativo'],
     [/^longe la limite avec « (.+) » : si cette voie est en agglomération de ce côté-là, c'est cette commune qui doit porter le nom principal\. Le script ne connaît pas son zonage — trace son agglomération pour qu'il puisse conclure\. En attendant, il ne touche pas au principal\.$/,
@@ -6624,6 +6914,15 @@
     [/^s'applique à toute la voie « (.+) » \((\d+) segments?\) : le cartouche est porté par la rue, pas par un segment$/,
       (t, n, k) => 'si applica a tutta la via « ' + n + ' » (' + k + (k === '1' ? ' segmento' : ' segmenti') +
         '): lo scudetto è portato dalla via, non da un segmento'],
+    [/^cartouche (\S+) sur le nom principal \((\d+) segments?\)$/, 'scudetto $1 sul nome principale (segmenti: $2)'],
+    [/^la rue porte la (\S+) en alternatif : cartouche à corriger$/, 'la via porta la $1 in alternativo: scudetto da correggere'],
+    [/^(\d+) segments? sans la (\S+) en alternatif$/, 'segmenti senza la $2 in alternativo: $1'],
+    [/^le cartouche est porté par la rue, pas par un segment : vérifie le numéro avant de le changer$/,
+      'lo scudetto è portato dalla via, non da un segmento: verifica il numero prima di cambiarlo'],
+    [/^la BD TOPO \(IGN\) place (\d+) de ces segments sur la (\S+) : l'alternatif y manque sans doute ; sinon, retire le cartouche du nom principal$/,
+      'la BD TOPO (IGN) colloca $1 di questi segmenti sulla $2: probabilmente manca l\'alternativo; altrimenti togli lo scudetto dal nome principale'],
+    [/^si la rue quitte la (\S+), retire le cartouche du nom principal ; sinon, ajoute la \S+ en alternatif$/,
+      'se la via lascia la $1, togli lo scudetto dal nome principale; altrimenti aggiungi la $1 in alternativo'],
     // --- onglets POI et Numerotation ---
     [/^position déduite de la surface \((\d+) % dans la commune\) : ce POI n'a pas de point d'accès$/,
       'posizione dedotta dalla superficie ($1 % nel comune): questo POI non ha un punto di accesso'],
@@ -6669,6 +6968,8 @@
   }
   /** Un morceau du bilan, entre deux « · ». */
   const MORCEAUX_BILAN_IT = [
+    [/ sans commune en principal \(ancienne règle\)$/, ' senza comune in principale (vecchia regola)'],
+    [/ de village$/, ' di frazione'],
     [/^(\d+) en agglo$/, '$1 nel centro abitato'],
     [/^(\d+) hors agglo$/, '$1 fuori dal centro abitato'],
     [/^(\d+) à couper \(agglo\)$/, '$1 da tagliare (centro abitato)'],
@@ -6679,6 +6980,7 @@
     [/^(\d+) sans panneau, ville laissée à l'éditeur$/, '$1 senza cartello, città lasciata all\'editor'],
     [/^(\d+) débordent légèrement$/, '$1 sconfinano leggermente'],
     [/^(\d+) cartouche\(s\) à poser$/, '$1 scudetto/i da applicare'],
+    [/^(\d+) cartouche\(s\) à vérifier$/, '$1 scudetto/i da verificare'],
     [/^(\d+) voie\(s\) à règle propre$/, '$1 strada/e con regola propria'],
     [/^(\d+) giratoire\(s\)$/, '$1 rotatoria/e'],
     // --- bilans POI et Numerotation, bandeau des villes sans polygone ---
@@ -6706,7 +7008,14 @@
     'è proprio l\'alternativo a portare il nome della via.';
   // ⚠️ « Ajouter des numéros de rue » est le libelle de WME en FRANCAIS : on ne cite pas
   //    sa forme italienne, qui n'a pas ete relevee.
+  const COURT_FR = ' Le nom est cherché sur le principal ET les alternatifs.';
+  const COURT_IT = ' Il nome è cercato sul principale E sugli alternativi.';
   function aidePoiIt(t) {
+    // Commune partout (2.63.00) : la meme aide, sans la phrase sur l'agglomeration.
+    if (t.endsWith(COURT_FR)) {
+      const long = aidePoiIt(t.slice(0, -COURT_FR.length) + NOM_CHERCHE_FR);
+      return long ? long.slice(0, -NOM_CHERCHE_IT.length) + COURT_IT : null;
+    }
     if (!t.endsWith(NOM_CHERCHE_FR)) return null;
     const d = t.slice(0, -NOM_CHERCHE_FR.length);
     let m = d.match(/^Voie nommée la plus proche du (point d'accès|lieu) : « (.+) », à (\d+) m, (?:la voie suivante étant à (\d+) m|et aucune autre voie nommée à moins de (\d+) m)\.$/);
@@ -7085,6 +7394,8 @@
       [/^La carte est centrée sur (.+)\. Choisis-la dans la liste pour travailler dessus — ou recadre sur (.+) pour reprendre où tu en étais\.$/,
         (t, a, b) => 'La mappa è centrata su ' + (a === 'une autre commune' ? 'un altro comune' : a) +
           '. Sceglilo nell\'elenco per lavorarci — o reinquadra su ' + b + ' per riprendere da dove eri.'],
+      [/^(.+) est choisie — referme le volet de gauche\.$/,
+        '$1 è scelto — richiudi il pannello di sinistra.'],
       [/^Le zonage (du |des |d'|de )(.+) est fait — referme le volet de gauche\.$/,
         (t, art, q) => 'La zonizzazione ' + lieuIt(art, q) + ' è fatta — richiudi il pannello di sinistra.'],
       [/^Tout est prêt : lance l'analyse (du |des |d'|de )(.+)\.$/,
@@ -7136,6 +7447,8 @@
         'La conversione inquadra da sola i numeri civici: WME li carica solo a partire dallo zoom $1.'],
       [/^» est portée par (\d+) segment\(s\), dont$/, '» è portata da $1 segmento/i, di cui'],
       [/^(\d+) segment\(s\) portent le nom d'une commune voisine$/, '$1 segmento/i portano il nome di un comune vicino'],
+      [/^Une voie qui longe la limite peut garder cette commune\. Pour les autres, la correction proposée remet (.+)\.$/,
+        'Una strada che costeggia il confine può conservare questo comune. Per le altre, la correzione proposta rimette $1.'],
       [/^Ils sont pourtant dans (.+) : c'est leur$/, 'Eppure sono in $1: è il loro'],
       [/^— les corrections proposées rétablissent déjà (.+), et ces segments forment leurs propres reports dans la liste\.$/,
         '— le correzioni proposte ripristinano già $1, e questi segmenti formano le proprie segnalazioni nella lista.'],
@@ -7751,6 +8064,11 @@
       //   `function` (donc hoistee) : la referencer ici est sur.
       correspond: estTerritoireFrancais,
 
+      // ⭐⭐ 2.63.00 — COMMUNE PARTOUT (vote des CM clos le 23/12/2026 : 14 a 11). Tout segment porte sa
+      // commune INSEE, du bourg a la rase campagne. L'agglomeration ne sert plus au nommage : ni
+      // polygone, ni panneau EB10, ni cas H. Le moteur agglo reste, l'Italie s'en sert.
+      communePartout: true,
+
       // ── VOCABULAIRE ROUTIER (v2.40) ────────────────────────────────────────
       // ⚠️⚠️ CE BLOC MANQUAIT, et son absence rendait FAUSSE la promesse du
       // dossier de specifications (« tout le franco-français est isolé ici,
@@ -7838,13 +8156,18 @@
           appliquer. En cas de désaccord entre cette aide et le guide, <b>c'est le guide qui
           a raison</b> — et un message serait bienvenu pour qu'on corrige le script.</div>
 
-        <p><b>Le cœur de la règle française :</b> la zone décide de tout.</p>
+        <p><b>Le cœur de la règle française :</b> tout segment porte la commune où il se trouve.</p>
         <table class="agn-aide-t">
-          <tr><td><b>En agglomération</b></td><td>Le nom <b>principal</b> porte le nom de rue <b>et la ville</b>. Le numéro de route (Dxxx…) passe en <b>alternatif</b>.</td></tr>
-          <tr><td><b>Hors agglomération</b></td><td>Le nom <b>principal</b> porte le numéro de route, <b>sans ville</b>. Le nom de rue et la ville vivent en <b>alternatif</b>.</td></tr>
-          <tr><td><b>Limites</b></td><td>Panneaux d'entrée (EB10) et de sortie (EB20) d'agglomération. Une commune peut contenir plusieurs agglomérations.</td></tr>
-          <tr><td><b>Village rattaché</b></td><td>Format <span class="agn-aide-ex">Village (Commune)</span> : une ancienne commune, ou un village (environ 200 habitants autour d'un centre : église, place, commerces). ⚠️ Un <b>hameau</b> ou un <b>lieu-dit</b> reste hors agglomération, même avec des panneaux. Des repères, pas un seuil : en cas de doute, un <b>Local Champ</b> ou un <b>Country Manager</b> tranche.</td></tr>
+          <tr><td><b>Voie nommée</b></td><td>Le nom <b>principal</b> porte le nom de voie <b>et la commune</b>, du bourg à la rase campagne. Le numéro de route va en <b>alternatif</b> : D, N, M ou T <b>sans ville</b>, numéro communal (C, CV, VC…) <b>avec la commune</b>.</td></tr>
+          <tr><td><b>Numéro sans nom de voie</b></td><td>Le numéro passe en <b>principal</b>, avec la commune : <span class="agn-aide-ex">D12 / Commune</span>.</td></tr>
+          <tr><td><b>Ni nom ni numéro</b></td><td>« Aucune » rue, avec la commune.</td></tr>
+          <tr><td><b>Autoroute, voie express</b></td><td>C'est le <b>type du segment</b> qui décide, pas la lettre du numéro : jamais de ville, et pas de coupe à la limite de commune.</td></tr>
+          <tr><td><b>Limite de commune</b></td><td>Une voie qui la <b>traverse</b> se coupe à la limite. Une voie qui la <b>longe</b> porte la seconde commune en alternatif, avec le même nom.</td></tr>
+          <tr><td><b>Commune déléguée ou associée</b></td><td>Elle garde sa ville, avec la commune actuelle entre parenthèses : <span class="agn-aide-ex">Lomme (Lille)</span>. WNA lit ses limites et propose cette ville. Si elle a le même nom que la commune actuelle, on écrit ce nom seul.</td></tr>
+          <tr><td><b>Village (Commune)</b></td><td>Pour un village ou un hameau, on n'en crée plus. Celles qui existent encore seront transférées par Waze : <b>ne les renomme pas et ne les vide pas à la main</b>. WNA les laisse telles quelles.</td></tr>
+          <tr><td><b>Cartouche</b></td><td>Quand <b>tous</b> les segments d'une voie nommée sont sur la même Dxxx, son cartouche va aussi sur le nom principal.</td></tr>
         </table>
+        <div class="agn-aide-note">⚠️ <b>Cartouche sur le nom principal : vérifie toute la rue avant de le mettre.</b> L'appli n'affiche que le cartouche du nom principal, et il s'applique à <b>tous</b> les segments qui portent le même nom de rue dans la commune, même à une petite rue voisine qui n'est pas sur la route.<br>• <b>Tous</b> les segments sont sur la même Dxxx : WNA propose de le poser.<br>• <b>Un seul</b> n'y est pas : ne le mets pas. S'il y est déjà, WNA signale les segments en cause dans un groupe à part, en tête de liste, sans rien corriger.<br>• Tu ajoutes un segment à une rue qui a déjà un cartouche : relance l'analyse.</div>
 
         <p><b>Écrire le nom :</b></p>
         <table class="agn-aide-t">
@@ -7858,9 +8181,9 @@
 
         <p><b>Voies à règle propre :</b></p>
         <table class="agn-aide-t">
-          <tr><td><b>Autoroutes</b></td><td><b>Jamais de ville</b>, ni en principal ni en alternatif, <b>quelle que soit la zone traversée</b> — c'est une règle systématique, sans exception.<br>
-          ⭐ <b>Conséquence, depuis la v2.37 :</b> une autoroute à cheval sur une limite <b>n'est plus signalée « à couper »</b>, ni sur la limite communale, ni au panneau d'agglomération. On coupe pour que chaque moitié porte le nommage de <b>sa</b> commune ; ici les deux moitiés seraient identiques à l'originale. Le bilan les compte à part (<span class="agn-aide-ex">n autoroute(s) sans coupe</span>), et <b>leur nom reste audité</b>.</td></tr>
-          <tr><td><b>Rocades, périphériques</b></td><td><b>Hors agglomération par nature</b> : jamais de ville, ni en principal ni en alternatif. Nommage comme les autoroutes, avec un suffixe <b>uniquement si la voie s'appelle ainsi</b> — intérieure/extérieure ou orientation — séparé par <b>espace tiret espace</b> : <span class="agn-aide-ex">A86 - Intérieure</span>, <span class="agn-aide-ex">N136 - Rocade Ouest</span>. Seule exception : le périphérique parisien (<span class="agn-aide-ex">Périphérique Intérieur</span>).<br>
+          <tr><td><b>Autoroutes</b></td><td><b>Jamais de ville</b>, ni en principal ni en alternatif, pour tout segment de type « Autoroute, voie express ».<br>
+          À cheval sur une limite de commune, il <b>ne se coupe pas</b> : les deux moitiés seraient identiques. Le bilan les compte à part (<span class="agn-aide-ex">n autoroute(s) sans coupe</span>), et <b>leur nom reste audité</b>.</td></tr>
+          <tr><td><b>Rocades, périphériques</b></td><td>De type « Autoroute, voie express » : <b>jamais de ville</b>. D'un autre type : <b>avec la commune</b>, comme les autres voies. Un suffixe <b>uniquement si la voie s'appelle ainsi</b> — intérieure/extérieure ou orientation — séparé par <b>espace tiret espace</b> : <span class="agn-aide-ex">A86 - Intérieure</span>, <span class="agn-aide-ex">N136 - Rocade Ouest</span>. Seule exception : le périphérique parisien (<span class="agn-aide-ex">Périphérique Intérieur</span>).<br>
           ⭐ <b>Ce qui identifie une rocade pour WNA, c'est le cartouche « Rocade »</b>, pas son
           nom. À défaut, il se rabat sur le nom ou le format — et <b>affiche le doute</b>.</td></tr>
           <tr><td><b>Bretelles</b></td><td><b>Jamais de ville.</b> Entrée d'autoroute : <span class="agn-aide-ex">A4: Reims</span> — deux-points <b>collé au numéro, espacé de la direction</b>, et <b>une seule</b> direction, la première du panneau. Entrée de rocade : le nom de route seul (<span class="agn-aide-ex">Périphérique Ouest</span>). Sortie numérotée : <span class="agn-aide-ex">Sortie 18: Valensole</span>, ou <span class="agn-aide-ex">Sortie 47</span> seule ; <b>le nom de l'échangeur s'ignore</b>. Sortie sans numéro de route : <span class="agn-aide-ex">&gt; Orsay</span>. Une <b>seconde direction</b> ne s'ajoute qu'en cas d'ambiguïté sur le panneau : <span class="agn-aide-ex">D118: Chartres / Villejust</span>.<br>⚠️ Une bretelle <b>sans nom</b> est <b>correcte</b> : elle hérite du segment suivant.<br>
@@ -7872,7 +8195,7 @@
           <tr><td><b>Voie sur deux communes</b></td><td>Le <b>même nom de rue</b> en alternatif, avec la seconde ville.</td></tr>
           <tr><td><b>Voies ferrées</b></td><td>Ni nom de rue, ni ville — et <b>ni en principal, ni en alternatif</b>. ⚠️ WNA signale donc aussi un nom porté en alternatif ; il ne peut pas le retirer lui-même (l'éditeur de Waze ne sait pas supprimer un alternatif), c'est un geste manuel.</td></tr>
           <tr><td><b>Pistes d'aéroport</b></td><td>Jamais de ville. Le <b>code OACI</b> de l'aéroport <b>peut</b> être mis en nom de rue — WNA ne le réclame donc plus.</td></tr>
-          <tr><td><b>Giratoires</b></td><td>Sans nom ; la ville suit la zone.</td></tr>
+          <tr><td><b>Giratoires</b></td><td>Sans nom, avec la commune.</td></tr>
         </table>
 
         <div class="agn-aide-note">⚠️⚠️ <b>Ce que WNA ne vérifie PAS — mesuré, pas supposé.</b>
@@ -7922,7 +8245,7 @@
       // Ou doit vivre une adresse, selon la zone. En France : numero de rue
       // (House Number) porte par le segment EN agglomeration, POI de type
       // residentiel HORS agglomeration.
-      adressage: { hnEnAgglo: true, poiHorsAgglo: true, categoriePoi: 'RESIDENTIAL' },
+      adressage: { hnEnAgglo: true, poiHorsAgglo: false, categoriePoi: 'RESIDENTIAL' },
 
       // Controles activables. `portee` dit au moteur quand les appeler :
       //   'zone'    → compare l'etat courant a l'etat cible
@@ -7930,7 +8253,7 @@
       //   'type'    → propre a un type de voie, gere par le moteur
       //   'adresse' → porte sur les numeros et les POI, pas sur les segments
       controles: [
-        { cle: 'nommageZone', portee: 'zone', libelle: 'Nommage agglo / hors agglo (cœur)' },
+        { cle: 'nommageZone', portee: 'zone', libelle: 'Nommage : la commune partout (cœur)' },
         { cle: 'cartouches', portee: 'segment', libelle: 'Cartouches des Dxxx / Nxxx / Cxxx',
           executer: verifierCartouches },
         { cle: 'bretelles', portee: 'type', libelle: 'Bretelles : jamais de ville' },
@@ -7938,8 +8261,8 @@
         //    depuis que les trois regimes sont distingues (voir `verifierSansVille`).
         { cle: 'rails', portee: 'type',
           libelle: 'Voies ferrées, pistes, ferries : jamais de ville (et règles de nom propres)' },
-        { cle: 'rocades', portee: 'type', libelle: 'Rocades et périphériques : jamais de ville' },
-        { cle: 'giratoires', portee: 'type', libelle: 'Giratoires : sans nom (ville selon la zone)' },
+        { cle: 'rocades', portee: 'type', libelle: 'Rocades et périphériques de type autoroute : jamais de ville' },
+        { cle: 'giratoires', portee: 'type', libelle: 'Giratoires : sans nom, avec la commune' },
         { cle: 'abreviations', portee: 'forme', libelle: 'Abréviations interdites (Av., Bd., Rte...)' },
         { cle: 'contractions', portee: 'forme', libelle: 'Contractions interdites (St-, R. Poincaré)' },
         { cle: 'majuscule', portee: 'forme', libelle: 'Nom commençant par une minuscule' },
@@ -7968,8 +8291,7 @@
         { cle: 'redactionDico', portee: 'forme',
           defaut: () => !crnPresent(),
           libelle: 'Rédaction : dictionnaire communautaire FR (WME Check Road Name)' },
-        { cle: 'hnHorsAgglo', portee: 'adresse',
-          libelle: 'Numéros de rue (HN) hors agglomération' },
+        // 2.63.00 : « numeros de rue hors agglomeration » retire — le numero va sur le segment PARTOUT.
         // ⚠️⚠️ CECI EST UNE MESURE, PAS UNE REGLE — et le libelle doit le dire.
         // Origine : Glenan56 (rang 6, 27/07) propose qu'en ville les numeros ne
         // soient poses que sur les segments dont le PRINCIPAL est l'adresse
@@ -7983,7 +8305,7 @@
         { cle: 'hnSurRoute', portee: 'adresse', defaut: false,
           libelle: 'Mesure : numéros posés sur une voie nommée « D/N/C… » (pas une règle)' },
         { cle: 'poiAgglo', portee: 'adresse',
-          libelle: 'POI résidentiels en agglomération (à vérifier)' },
+          libelle: 'POI résidentiels (RPP) à vérifier' },
         // ── Les VRAIS POI (pas les RPP) : audit de leur adresse ───────────────
         { cle: 'poiAdresse', portee: 'poi',
           libelle: 'POI : adresse incomplète (rue ou commune manquante)' },
@@ -8406,6 +8728,8 @@
       try {
         if (ui && ui.peindreSourceContours) ui.peindreSourceContours();
       } catch (e) { /* panneau pas encore construit */ }
+      // 2.63.00 : la France n'a plus de zonage d'agglomeration, l'Italie garde le sien.
+      try { redrawAgglos(); renderAgglos(); } catch (e) { /* fenetre pas encore construite */ }
     }
     return REF;
   }
@@ -8775,9 +9099,9 @@
    * Cotes du contour communal, mis en cache : le contour d'une commune INSEE
    * compte des centaines de sommets et on l'interroge une fois par segment.
    */
-  let cacheCotes = { code: null, cotes: null };
+  const cacheCotes = new WeakMap();      // une entree par contour : la commune, et ses anciennes communes
   function cotesDuContour(commune) {
-    if (cacheCotes.code === commune.code) return cacheCotes.cotes;
+    if (cacheCotes.has(commune)) return cacheCotes.get(commune);
     const cotes = [];
     const ajouterAnneaux = anneaux => {
       for (const ring of anneaux) {
@@ -8787,7 +9111,7 @@
     const g = commune.geom;
     if (g && g.type === 'Polygon') ajouterAnneaux(g.coordinates);
     else if (g && g.type === 'MultiPolygon') g.coordinates.forEach(ajouterAnneaux);
-    cacheCotes = { code: commune.code, cotes };
+    cacheCotes.set(commune, cotes);
     return cotes;
   }
 
@@ -8909,6 +9233,13 @@
   function localiser(coords, listeAgglos) {
     const dansCommune = (x, y) => pointInGeom(x, y, communeActive.geom);
     const rc = partDedans(coords, dansCommune);
+
+    // 2.63.00 — commune partout : pas de polygone, tout segment suit la meme regle.
+    if (REF.communePartout) {
+      const p0 = coords[0];
+      return { partCommune: rc.total ? rc.dans / rc.total : (dansCommune(p0[0], p0[1]) ? 1 : 0),
+               partAgglo: 1, agglo: { rattache: false } };
+    }
 
     // Segment degenere (un seul point, ou longueur nulle) : test ponctuel,
     // sinon il serait classe « hors commune » a tort.
@@ -9138,6 +9469,46 @@
     return best;
   }
 
+  // 2.63.00 : index par carreaux. Sans lui, chaque RPP relisait TOUS les segments : page figee 117 s a Lille (mesure du
+  // 29/12/2026, 18 865 segments). Meme liste ⇒ meme index ; refait si la liste change de taille.
+  const _indexSegs = new WeakMap();
+  const COTE_CARREAU_SEGS = 0.005;
+  function indexSegments(segs) {
+    const memo = _indexSegs.get(segs);
+    if (memo && memo.n === segs.length) return memo;
+    const c = COTE_CARREAU_SEGS, carreaux = new Map();
+    segs.forEach((s, rang) => {
+      const co = s && s.geometry && s.geometry.coordinates;
+      if (!co || !co.length) return;
+      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      for (const p of co) {
+        if (p[0] < x1) x1 = p[0]; if (p[0] > x2) x2 = p[0];
+        if (p[1] < y1) y1 = p[1]; if (p[1] > y2) y2 = p[1];
+      }
+      const e = { s, co, rang, x1, y1, x2, y2 };
+      for (let i = Math.floor(x1 / c); i <= Math.floor(x2 / c); i++) {
+        for (let j = Math.floor(y1 / c); j <= Math.floor(y2 / c); j++) {
+          const k = i + ':' + j;
+          if (!carreaux.has(k)) carreaux.set(k, []);
+          carreaux.get(k).push(e);
+        }
+      }
+    });
+    const index = { n: segs.length, carreaux };
+    _indexSegs.set(segs, index);
+    return index;
+  }
+
+  /** Les segments dont l'emprise PEUT toucher le rectangle, une fois chacun, dans l'ordre de la liste. */
+  function segmentsAutour(segs, x1, y1, x2, y2) {
+    if (!segs || !segs.length) return [];
+    const c = COTE_CARREAU_SEGS, { carreaux } = indexSegments(segs), vus = new Set();
+    for (let i = Math.floor(x1 / c); i <= Math.floor(x2 / c); i++) {
+      for (let j = Math.floor(y1 / c); j <= Math.floor(y2 / c); j++) for (const e of carreaux.get(i + ':' + j) || []) vus.add(e);
+    }
+    return [...vus].sort((a, b) => a.rang - b.rang);
+  }
+
   /**
    * La voie la plus proche d'un point, parmi les segments lus.
    *
@@ -9155,14 +9526,7 @@
     const dLat = marge / 110540;
     const dLon = marge / (111320 * Math.max(0.1, Math.cos(lat * Math.PI / 180)));
     const candidats = [];
-    for (const s of segs || []) {
-      const co = s && s.geometry && s.geometry.coordinates;
-      if (!co || !co.length) continue;
-      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
-      for (const p of co) {
-        if (p[0] < x1) x1 = p[0]; if (p[0] > x2) x2 = p[0];
-        if (p[1] < y1) y1 = p[1]; if (p[1] > y2) y2 = p[1];
-      }
+    for (const { s, co, x1, y1, x2, y2 } of segmentsAutour(segs, lon - dLon, lat - dLat, lon + dLon, lat + dLat)) {
       if (lon < x1 - dLon || lon > x2 + dLon || lat < y1 - dLat || lat > y2 + dLat) continue;
       const d = distanceAuTrace(lon, lat, co);
       if (d > RPP_PORTEE_VOIE_M) continue;
@@ -9585,6 +9949,8 @@
       const situation = poiDansCommune(v, commune);
       if (!situation.dedans) { stats.poiHorsCommune++; continue; }
       stats.poiAudites++;
+      // Commune partout : « Lomme (Lille) » pour un lieu d'une commune deleguee ou associee.
+      const nomIci = villeDuPoint(situation.point || centreGeom(v.geometry), commune.nom);
 
       const rue = v.streetID != null ? dicoRues[v.streetID] : null;
       const nomRue = (rue && !rue.isEmpty && rue.name) ? String(rue.name).trim() : '';
@@ -9631,7 +9997,7 @@
         ? 'renseigner « ' + autoProche.nom + ' » (autoroute à ' + Math.round(autoProche.d) +
           ' m), et AUCUNE commune'
         : 'renseigner le nom de l\'autoroute dont ce lieu dépend, et AUCUNE commune';
-      const commePhrase = p => p.rue + ' / ' + commune.nom +
+      const commePhrase = p => p.rue + ' / ' + nomIci +
         (p.numero ? ' — n° ' + p.numero.num + ' ?' : '') +
         ' (voie à ' + Math.round(p.dist) + ' m' +
         (isFinite(p.autre) ? ', la suivante à ' + Math.round(p.autre) + ' m' : '') +
@@ -9659,7 +10025,7 @@
         if (v.streetID == null) {
           ecarts.push({ champ: 'adresse absente', avant: '—',
             apres: estCatAutoroute ? cibleAutoroute
-                 : suite || 'renseigner la rue et la commune (' + commune.nom + ')' });
+                 : suite || 'renseigner la rue et la commune (' + nomIci + ')' });
         } else {
           if (!nomRue) ecarts.push({ champ: 'rue absente', avant: '—',
             apres: estCatAutoroute ? cibleAutoroute
@@ -9674,7 +10040,7 @@
           // ⚠️⚠️ PAS DE COMMUNE SUR UNE ADRESSE D'AUTOROUTE : « Aucune Ville ».
           // La reclamer serait demander de rendre le POI non conforme.
           if (!ville && !adresseAutoroute) ecarts.push({ champ: 'commune absente', avant: '—',
-            apres: 'renseigner ' + commune.nom +
+            apres: 'renseigner ' + nomIci +
               (rueDejaBonne && propose ? ' (la rue « ' + nomRue +' » est conservée)' : '') });
         }
       }
@@ -9703,7 +10069,11 @@
       // leur en proposer une serait un contresens. ⚠️ On ne signale pas non plus
       // la ville EN TROP quand ils en portent une : ce serait un controle neuf,
       // et l'auteur a borne la v2.37 aux faux positifs (23/08).
-      if (c.poiVilleCommune && ville && ville !== commune.nom && !adresseAutoroute) {
+      // 2.63.00 : « Village (Commune) » de cette commune attend le transfert par Waze, on n'y touche pas.
+      const villageGarde = REF.communePartout && (estVillageDe(ville, commune.nom)
+        ? !anciennes.liste.some(a => normSansAccent(a.ville) === normSansAccent(ville))
+        : (!!anciennes.erreur && ville === commune.nom) || (nomIci !== commune.nom && ancienneARenommer(ville, nomIci)));
+      if (c.poiVilleCommune && ville && ville !== nomIci && !adresseAutoroute && !villageGarde) {
         const p = situation.point;
         const d = p ? distanceALaLimite(p[0], p[1], commune) : Infinity;
         const pres = isFinite(d) && d <= 60;
@@ -9713,9 +10083,9 @@
         // apostrophe (defaut trouve au passage, v2.19).
         ecarts.push({ champ: 'commune à vérifier', avant: ville,
           apres: pres
-            ? commune.nom + ' ? — à ' + Math.round(d) + ' m de la limite communale, ' +
+            ? nomIci + ' ? — à ' + Math.round(d) + ' m de la limite communale, ' +
               'l\'adresse de la commune voisine peut être la bonne'
-            : commune.nom + ' — le lieu est dans le contour de ' + commune.nom +
+            : nomIci + ' — le lieu est dans le contour de ' + nomIci +
               (isFinite(d) ? ', à ' + Math.round(d) + ' m de la limite' : '') });
       }
 
@@ -9756,13 +10126,14 @@
           // par une deduction. Le cas se voit sur le camp militaire, qui porte
           // « D121 » — un numero de route, donc PAS une adresse (doctrine de
           // `rueDuPoi`) : celui-la, on le remplace.
-          rue: rueDejaBonne ? nomRue : propose.rue, ville: commune.nom, segId: propose.segId,
+          rue: rueDejaBonne ? nomRue : propose.rue, ville: nomIci, segId: propose.segId,
           candidats: propose.candidats.map(c => ({
-            nom: c.nom, ville: commune.nom, dist: c.dist != null ? c.dist : c.d,
+            nom: c.nom, ville: nomIci, dist: c.dist != null ? c.dist : c.d,
             d: c.d, estRoute: c.estRoute, segId: c.segId })),
           // Rien a choisir ⇒ pas de boite : soit la rue est deja bonne et seule
           // la commune manque, soit un unique nom de rue se detache.
-          direct: rueDejaBonne || (!!propose.fiable && propose.candidats.length === 1),
+          direct: !(REF.communePartout && anciennes.erreur) &&
+            (rueDejaBonne || (!!propose.fiable && propose.candidats.length === 1)),
           // Le numero n'est JAMAIS applique (arbitrage de l'auteur, 26/07) : a
           // 30 m ce peut etre celui du voisin, et une adresse fausse posee d'un
           // clic est pire que l'adresse manquante qu'on corrige.
@@ -9780,18 +10151,19 @@
                 : ', et aucune autre voie nommée à moins de ' + POI_PORTEE_VOIE_M + ' m.')
             : 'Les seules voies à moins de ' + POI_PORTEE_VOIE_M + ' m portent un numéro de route : ' +
               'ce n\'est pas une adresse postale, le script ne le propose donc pas d\'office.') +
+            (REF.communePartout ? ' Le nom est cherché sur le principal ET les alternatifs.' :
             ' Le nom est cherché sur le principal ET les alternatifs : hors agglomération, ' +
-            'c\'est justement l\'alternatif qui porte le nom de rue.',
+            'c\'est justement l\'alternatif qui porte le nom de rue.'),
           propose.numero
             ? '⚠️ Numéro n° ' + propose.numero.num + ' relevé à ' + Math.round(propose.numero.dist) +
               ' m sur cette voie : c\'est le point d\'adresse le plus proche, PAS une certitude — ' +
               'à cette distance ce peut être celui du voisin. Le script ne l\'applique jamais.'
             : 'Aucun numéro à moins de ' + POI_PORTEE_NUM_M + ' m sur cette voie : à saisir à la main.',
           (propose.fiable && propose.candidats.length === 1)
-            ? 'La commune appliquée est celle du contour ' + instituts() + ' (' + commune.nom + '), pas celle du segment.'
+            ? 'La commune appliquée est celle du contour ' + instituts() + ' (' + nomIci + '), pas celle du segment.'
             : '⚡ ouvre la liste des noms relevés autour du lieu — le plus probable en tête, ' +
               'les numéros de route ensuite, et une saisie libre. La commune appliquée sera ' +
-              'celle du contour ' + instituts() + ' (' + commune.nom + ').'
+              'celle du contour ' + instituts() + ' (' + nomIci + ').'
         ] : null,
         // La provenance de la position est DITE : un verdict fonde sur une part de
         // surface n'a pas la meme force qu'un point d'acces explicite.
@@ -10079,6 +10451,8 @@
     st.troncons = troncons.length;
     if (prog) prog.verifier();
     const liens = rapprocherBdTopo(dansLaCommune, troncons);
+    // 2.63.00 : relu par `cartouchesDebordants` (cartouche pose sur une rue qui quitte la route).
+    st.numeros = new Map([...liens].filter(([, l]) => l.t.n).map(([id, l]) => [id, l.t.n]));
     st.rapproches = liens.size;
     const reports = [];
     const enAgglo = (lon, lat) => listeAgglos.some(z => z && z.ring && pointInRing(lon, lat, z.ring));
@@ -10122,7 +10496,7 @@
 
   async function analyserAdresses(segs, listeAgglos, stats, phases, venuesFournis, prog) {
     const c = options.controles;
-    const faireHn = (!phases || phases.hn) && c.hnHorsAgglo;
+    const faireHn = (!phases || phases.hn) && c.hnHorsAgglo && !REF.communePartout;
     const fairePoi = (!phases || phases.poi) && c.poiAgglo;
     // ⚠️ La MESURE des numeros poses sur une voie « Dxxx » est INDEPENDANTE du
     // controle « numeros hors agglomeration » : elle porte sur les numeros EN
@@ -10138,7 +10512,7 @@
       await new Promise(r => setTimeout(r, 1200));
     }
     if (prog) prog.verifier();
-    const dansAgglo = (lon, lat) => listeAgglos.some(a => pointInRings(lon, lat, [a.ring]));
+    const dansAgglo = (lon, lat) => REF.communePartout || listeAgglos.some(a => pointInRings(lon, lat, [a.ring]));
     const dansCommune = (lon, lat) => pointInGeom(lon, lat, communeActive.geom);
     // ⚠️⚠️ BUG DE LA v1.83, prouve en live le 22/07 : les segments lus par
     // l'API ne sont PAS dans le modele de WME tant que la carte n'est pas
@@ -10419,13 +10793,15 @@
         if (stats.poiVus) stats.poiVus.add(v.id);
         const p = centreGeom(v.geometry);
         if (!p) continue;
-        let num = '', rueNom = '';
+        let num = '', rueNom = '', villeNom = '';
         if (v._adr) {
+          villeNom = (v._adr.city && v._adr.city.name) || '';
           num = v._adr.houseNumber || '';
           rueNom = (v._adr.street && v._adr.street.name) || '';
         } else {
           try { const a = await sdk.DataModel.Venues.getAddress({ venueId: String(v.id) });
                 num = (a && a.houseNumber) || '';
+                villeNom = (a && a.city && a.city.name) || '';
                 rueNom = (a && a.street && a.street.name) || ''; } catch (e) { /* */ }
         }
         // ⚠️ Recense AVANT les filtres de zone : un RPP hors agglomeration porte
@@ -10437,6 +10813,13 @@
         if (!dansCommune(p[0], p[1])) continue;
         if (!dansAgglo(p[0], p[1])) continue;                  // a sa place
         stats.poiAgglo++;
+        // 2.63.00 : un RPP « Village (Commune) » attend le transfert par Waze. Compte, pas signale. Celui d'une
+        // commune deleguee ou associee porte sa ville normale : il se juge comme les autres.
+        if (REF.communePartout && estVillageDe(villeNom, communeActive.nom) &&
+            !anciennes.liste.some(a => normSansAccent(a.ville) === normSansAccent(villeNom))) {
+          stats.poiVillage = (stats.poiVillage || 0) + 1;
+          continue;
+        }
 
         // ── Les nuances de la v2.19 : ce RPP a-t-il une raison d'etre ? ──────
         // ⚠️ Le point d'acces prime sur la position : il DIT ou est l'entree,
@@ -10485,7 +10868,8 @@
           // ⇒ « ETRE PORTE PAR le segment » partout. Ne pas y revenir.
           // Mais quand une des nuances de la v2.19 a tranche, on l'AFFIRME avec
           // sa raison : la question ne se pose plus.
-          ecarts: [{ champ: ecart ? 'POI résidentiel injustifié' : 'POI résidentiel en agglo',
+          ecarts: [{ champ: ecart ? 'POI résidentiel injustifié'
+                              : REF.communePartout ? 'POI résidentiel à vérifier' : 'POI résidentiel en agglo',
                      avant: num ? 'n° ' + num + ' porté par un POI résidentiel' : 'POI résidentiel sans numéro',
                      apres: ecart
                        ? 'le numéro doit être porté par le segment (à faire à la main)'
@@ -10610,7 +10994,45 @@
     return objs.map(h => ({ id: h.id, number: h.number, segmentId: h.segID, geometry: h.geometry }));
   }
 
-  async function chargerParApi(bbox) {
+  // 2.63.00 : au-dela de 0,1° de cote, WME n'envoie PLUS les rues, les parkings ni les voies privees, sans erreur
+  // (mesure du 29/12/2026 a Lille : 0,10° ⇒ 4 375 rues, 0,11° ⇒ 13). Une grande commune se lit donc par morceaux.
+  const COTE_MAX_API = 0.095;
+
+  /** Decoupe une emprise en morceaux d'au plus `cote` degres. PURE. */
+  function morceauxApi(bbox, cote) {
+    const [x1, y1, x2, y2] = bbox;
+    const nx = Math.max(1, Math.ceil((x2 - x1) / cote)), ny = Math.max(1, Math.ceil((y2 - y1) / cote));
+    const out = [];
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      out.push([x1 + i * (x2 - x1) / nx, y1 + j * (y2 - y1) / ny,
+                x1 + (i + 1) * (x2 - x1) / nx, y1 + (j + 1) * (y2 - y1) / ny]);
+    }
+    return out;
+  }
+
+  /** Reunit les reponses : un objet a cheval sur deux morceaux ne compte qu'une fois. PURE. */
+  function fusionnerApi(reponses) {
+    const out = {};
+    for (const cle of ['segments', 'streets', 'cities', 'venues']) {
+      const vus = new Map();
+      for (const j of reponses) for (const o of (j[cle] && j[cle].objects) || []) if (!vus.has(o.id)) vus.set(o.id, o);
+      out[cle] = { objects: [...vus.values()] };
+    }
+    return out;
+  }
+
+  /** Un morceau qui echoue fait echouer la lecture entiere (repli sur le balayage) : jamais une commune lue a moitie. */
+  async function chargerParApi(bbox, prog) {
+    const morceaux = morceauxApi(bbox, COTE_MAX_API), reponses = [];
+    for (const m of morceaux) {
+      if (prog) prog.verifier();
+      reponses.push(await lireMorceauApi(m));
+      if (prog && morceaux.length > 1) prog.fixer(reponses.length);
+    }
+    return adapterReponseApi(fusionnerApi(reponses));
+  }
+
+  async function lireMorceauApi(bbox) {
     const chemin = cheminFeatures();
     if (!chemin) throw new Error('chemin de l\'API introuvable (W.Config.paths.features)');
     const p = new URLSearchParams({
@@ -10622,7 +11044,7 @@
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const j = await res.json();
     if (!j || !j.segments || !j.segments.objects) throw new Error('réponse inattendue');
-    return adapterReponseApi(j);
+    return j;
   }
 
   /**
@@ -10802,14 +11224,14 @@
       ui.stats.innerHTML = '<div class="agn-stat agn-alerte">Choisis d\'abord une commune.</div>';
       ui.results.innerHTML = ''; return;
     }
-    const listeAgglos = agglos[communeActive.code] || [];
+    const listeAgglos = REF.communePartout ? [] : (agglos[communeActive.code] || []);
     // ⚠️⚠️ SANS POLYGONE, TOUTE LA COMMUNE PASSE POUR HORS AGGLOMERATION, et
     // le script deverse alors des centaines d'ecarts qui n'existent pas —
     // vecu par l'auteur le 21/07 : commune changee (Saint-Genies) sans y
     // tracer d'agglo, et tous les numeros du village signales « hors agglo ».
     // Une simple confirmation ne suffisait pas : on la clique par reflexe.
     // Il faut donc un choix EXPLICITE et memorise, commune par commune.
-    if (!listeAgglos.length && !sansAgglo[communeActive.code]) {
+    if (!REF.communePartout && !listeAgglos.length && !sansAgglo[communeActive.code]) {
       ui.stats.innerHTML = `<div class="agn-stat agn-alerte">
         <b>Aucune agglomération tracée pour ${esc(communeActive.nom)}.</b><br>
         Sans polygone, toute la commune serait tenue pour hors agglomération et
@@ -10849,7 +11271,9 @@
                     // d'entre eux ont tout de meme produit un report. ⭐ Sans lui,
                     // le bandeau annoncerait « N ignores » alors que N reports en
                     // sont sortis — un chiffre qui se contredit a l'ecran.
-                    villeSansAdressage: 0, villes: new Map() };
+                    villeSansAdressage: 0,
+                    // 2.63.00 : segments sans commune en principal (ancienne regle hors agglo).
+                    sansCommune: 0, villes: new Map() };
     const c = options.controles;
     const dejaVus = new Set();     // un segment vu dans deux cellules ne compte qu'une fois
     // Cartouche sur le nom principal : jugement de VOIE, pas de segment. On
@@ -10909,6 +11333,10 @@
       // deux seuils). ⚠️ Ne pas les croiser : `zonageAgglo` prend `hautAgglo`, tout
       // le reste (partCommune, partLimite) prend `haut`/`bas`.
       const haut = options.seuilCommune, bas = 1 - options.seuilCommune, hautAgglo = options.seuilAgglo;
+      // Commune partout : la ville attendue ICI, « Lomme (Lille) » dans une commune deleguee ou associee.
+      const ici = REF.communePartout ? villeDuTrace(coords, nam, communeActive.nom, loc.partCommune, haut, communeActive) : null;
+      if (ici) loc.agglo = ici.agglo;
+      const nomIci = ici ? ici.ville : communeActive.nom;
 
       // ⚠️⚠️ TYPES SANS VOCATION D'ADRESSAGE (voie privee, parking) : L'EXCLUSION
       // VAUT POUR LE NOM, PAS POUR LA VILLE.
@@ -10941,6 +11369,8 @@
       // jamais ete demande.
       if (!options.sansAdresse && REF.typesSansAdresse.has(seg.roadType)) {
         skipped.sansAdresse++;
+        // 2.63.00 : le cartouche du principal s'affiche aussi sur une voie privee du meme nom. Recensee, elle compte.
+        if (REF.communePartout && loc.partCommune >= bas) collecterCartouche(seg, nam, baseDe(seg, nam, coords));
         // ⚠️ La garde « majoritairement chez la voisine » s'applique ICI AUSSI :
         // sans elle, un parking de la commune d'a cote portant SON nom de ville
         // ressortirait comme un ecart chez nous.
@@ -10969,10 +11399,13 @@
       // ⚡ Le cartouche Rocade (signType 3035) tranche ; a defaut le nom ou le
       //   format, et l'ecart portera alors la mention du DOUTE.
       const roc = REF.rocadeDe(nam);
-      const estRocade = roc.rocade;
+      // 2.63.00 — commune partout (auteur, 27/12/2026) : c'est le TYPE qui decide. Une rocade d'un autre
+      //   type que l'autoroute porte sa commune et se coupe a la limite, comme toute voie.
+      const estRocade = roc.rocade && (!REF.communePartout || seg.roadType === REF.typeAutoroute);
       // ⚡ Le TYPE du segment fait foi, comme pour la bretelle ; le nom sert de
       //   filet quand un troncon d'autoroute est type autrement.
-      const estAutoroute = seg.roadType === REF.typeAutoroute ||
+      const estAutoroute = REF.communePartout ? seg.roadType === REF.typeAutoroute
+                         : seg.roadType === REF.typeAutoroute ||
                            REF.reAutoroute.test((nam.primary.name || '').trim());
       // ⚠️ Voir `zonageAgglo` : une voie sans panneau EB10 suit son cote
       // majoritaire au lieu de tomber « a couper ».
@@ -11020,9 +11453,12 @@
         // 22 giratoires portaient deja correctement « Les Ayguades (Gruissan) » ou
         // « Gruissan-Plage (Gruissan) », et le script reclamait « Gruissan » — il
         // DEGRADAIT 22 nommages justes.
-        const va = enAgglo ? REF.villeAgglo(nam, loc.agglo, communeActive.nom)
+        const va = enAgglo ? REF.villeAgglo(nam, loc.agglo, nomIci)
                            : { ville: '', doute: null };
-        const villeG = va.ville;
+        // 2.63.00 : a cheval sur la limite, un giratoire peut porter l'une ou l'autre commune.
+        const aCheval = REF.communePartout && loc.partCommune < haut && nam.primary.cityName &&
+                        communeVoisineDeNom(nam.primary.cityName, communes, communeActive.code);
+        const villeG = aCheval ? nam.primary.cityName : va.ville;
         const ecartsG = verifierGiratoire(nam, villeG).concat(forme);
         if (!ecartsG.length) continue;
         zones.giratoire++;
@@ -11085,7 +11521,9 @@
       // correction qui aurait ABIME le nommage. On ne recense plus ces voies —
       // ni report, ni proposition, ni bouton.
       // ⚠️ Une voie sans panneau en zone grise n'a pas de cote (v2.50.10) : pas recensee.
-      if (!enAgglo && !zon.sansPanneau) collecterCartouche(seg, nam, base);
+      // 2.63.00 — commune partout (auteur, 24/12/2026) : la voie nommee dont TOUS les segments sont sur
+      // la meme Dxxx porte son cartouche sur le principal aussi. On recense donc partout.
+      if (REF.communePartout || (!enAgglo && !zon.sansPanneau)) collecterCartouche(seg, nam, base);
 
       // ⚠️⚠️ UNE AUTOROUTE NE SE COUPE PAS SUR UNE LIMITE (auteur, 23/08). Le
       // raisonnement des zones grises est « coupe d'abord, on nommera chaque
@@ -11120,8 +11558,8 @@
           // Exiger que la commune soit portee les aurait donc tous rejetes : la
           // superposition suffit a ecarter la coupe, le nom est juge apres.
           zones.mitoyen++;
-          if (!communePortee(nam, communeActive.nom)) zones.mitoyenSansVille++;
-        } else if (!coupeCommunaleUtile(nam)) {
+          if (!communePortee(nam, nomIci)) zones.mitoyenSansVille++;
+        } else if (!coupeCommunaleUtile(nam, REF.communePartout)) {
           // ⚠️ NI nom NI ville : couper donnerait deux moities identiques a
           // l'originale (voir `coupeCommunaleUtile`). On ne propose rien — et on
           // n'audite pas non plus son nommage : a cheval, on ne sait pas de
@@ -11149,6 +11587,16 @@
         }
       }
 
+      // Meme coupe a la limite d'une commune deleguee ou associee : chaque morceau porte sa ville.
+      if (ici && ici.part < haut && !ici.longe && loc.partCommune >= haut && !estAutoroute &&
+          coupeCommunaleUtile(nam, true)) {
+        zones.limCom++;
+        findings.push(Object.assign({}, base, { cas: 'LIM', doute: null, ecarts: [{
+          champ: 'limite d\'ancienne commune', avant: pourcent(ici.part) + ' dans ' + ici.ville,
+          apres: 'à couper sur la limite de la commune déléguée ou associée' }] }));
+        continue;
+      }
+
       // Zone grise sur la limite d'AGGLO : idem, coupure au panneau EB10.
       // ⚠️ Meme exclusion que ci-dessus : l'autoroute ne porte pas de ville, le
       // panneau EB10 ne change donc rien a son nommage.
@@ -11171,12 +11619,17 @@
       const etrangeres = voisines.map(cv => cv.nom);
       // ⭐ UNE VOIE QUI LONGE LA LIMITE DESSERT LES DEUX COMMUNES : son adresse
       // « d'en face » est LEGITIME, et la cible ne doit pas la jeter.
-      const longeLaLimite = voisines.length > 0 &&
-                            partLeLongDeLaLimite(coords, communeActive) > 0;
+      // 2.63.00 — commune partout : la longer VRAIMENT. Une rue qui ne fait que toucher la limite est d'ici ; elle
+      // garde sa correction, avec un doute (donc jamais en correction groupee).
+      const partMitoyenne = voisines.length ? partLeLongDeLaLimite(coords, communeActive) : 0;
+      const longeLaLimite = REF.communePartout ? partMitoyenne >= haut : partMitoyenne > 0;
+      const toucheLaLimite = !!REF.communePartout && partMitoyenne > 0 && !longeLaLimite;
       // ⭐ Qui porte le principal ? Voir `decisionPrincipalMitoyen`.
       let mitoyenIndecis = null, mitoyenVoisine = null, decisionMitoyenne = 'ici';
       if (longeLaLimite) {
-        const zonagesVoisins = voisines.map(cv => zonageChezLaVoisine(coords, cv.code));
+        // Commune partout : pas de zonage a consulter, voir `cibleMitoyenne`.
+        const zonagesVoisins = REF.communePartout ? []
+          : voisines.map(cv => zonageChezLaVoisine(coords, cv.code));
         decisionMitoyenne = decisionPrincipalMitoyen(zonagesVoisins);
         if (decisionMitoyenne === 'inconnu') mitoyenIndecis = etrangeres.join(' », « ');
         // Les voisines EN agglo de leur cote : ce sont elles qui portent le principal.
@@ -11185,9 +11638,11 @@
         }
       }
       const cibleDuCote = ea => {
-        const e = REF.etatCible(nam, ea ? loc.agglo : null, communeActive.nom,
+        const e = REF.etatCible(nam, ea ? loc.agglo : null, nomIci,
                                 { autoroute: seg.roadType === REF.typeAutoroute });
-        return longeLaLimite ? conserverAdressesVoisines(nam, e, etrangeres) : e;
+        if (!longeLaLimite) return e;
+        return conserverAdressesVoisines(nam,
+          REF.communePartout ? cibleMitoyenne(nam, e, nomIci, etrangeres) : e, etrangeres);
       };
       // ⚠️⚠️ « Tant qu'on sait pas, on fait comme si on savait pas » (l'auteur, 27/07) — et quand on
       // SAIT que c'est la voisine qui porte le principal, on ne l'efface pas non plus. Voir
@@ -11226,6 +11681,7 @@
       // rattachement. On le dit, on ne bloque pas.
       const notes = [];
       if (exp.doute) notes.push(exp.doute);
+      if (toucheLaLimite) notes.push('une partie de cette voie suit la limite de la commune : vérifie de quel côté elle se trouve');
       // Dit AVANT le clic qu'une question viendra : l'editeur choisit d'y
       // aller en connaissance de cause, au lieu d'etre surpris par une modale.
       // ⚠️ Ce texte entre dans la cle de regroupement : deux segments dont les
@@ -11272,7 +11728,8 @@
             'place — vérifie-le et pose-le à la main ; il ne touche pas au principal.'
           : longeLaLimite
           ? 'longe la limite avec « ' + etrangeres.join(' », « ') + ' » : cette voie ' +
-            'dessert les deux communes, son adresse est conservée en alternatif'
+            (REF.communePartout ? 'dessert les deux communes, garde leurs deux adresses'
+              : 'dessert les deux communes, son adresse est conservée en alternatif')
           : 'adressé à « ' + etrangeres.join(' », « ') + ' » — ' +
             (etrangeres.length > 1 ? 'communes voisines' : 'commune voisine') +
             ', alors que ce segment est dans ' + communeActive.nom);
@@ -11288,7 +11745,13 @@
         pourcent(loc.partAgglo) + ' dedans) : la ville est laissée à ton appréciation');
       if (dCommune >= SEUIL_DEBORD_M || dAgglo >= SEUIL_DEBORD_M) zones.limitrophe++;
 
+      // Ancienne regle hors agglo : le principal n'a pas de commune. A part des autres ecarts, parce
+      // qu'il y en aura beaucoup, et qu'ils se reprennent au fil des editions.
+      const sansCommune = !!REF.communePartout && exp.cas !== 'A' && !(nam.primary.cityName || '').trim() &&
+                          ecartsNom.some(e => e.champ === 'principal');
+      if (sansCommune) zones.sansCommune++;
       findings.push(Object.assign({}, base, { cas: exp.cas, ecarts, cible: exp,
+        partout: !!REF.communePartout, sansCommune,
         // Un segment dont le SEUL defaut est un cartouche absent, ou une faute
         // de redaction, merite sa propre couleur : le zonage, lui, est bon.
         seulementCartouche: ecartsCart.length > 0 && ecartsNom.length === 0 && !forme.length,
@@ -11310,13 +11773,17 @@
       const sid = nam.primaryId;
       let g = cartInfo.get(sid);
       if (!g) { g = { streetId: sid, name: p.name, city: p.cityName,
-                      dejaCartouche: !sansCartouche(p), segs: [] }; cartInfo.set(sid, g); }
+                      dejaCartouche: !sansCartouche(p), signText: (p.signText || '').trim(),
+                      segs: [] }; cartInfo.set(sid, g); }
       const shields = nam.alts
         .filter(a => estNumero(a) && !REF.reAutoroute.test((a.name || '').trim()) && !sansCartouche(a))
         .map(a => ({ key: a.signText + '|' + a.signType, signText: a.signText,
                      signType: a.signType, name: a.name }));
+      // Pour le controle inverse (`cartouchesDebordants`) : tous les numeros en alternatif, qu'ils
+      // aient ou non leur ecusson. Un ecusson manquant sur l'alternatif est signale a part.
+      const numeros = nam.alts.filter(estNumero).map(a => numeroNu(a.name));
       g.segs.push({ segId: seg.id, geom: seg.geometry, centre: base.centre,
-                    editable: base.editable, roadType: seg.roadType, shields });
+                    editable: base.editable, roadType: seg.roadType, shields, numeros });
     }
 
     /**
@@ -11356,6 +11823,52 @@
                      apres: 'poser le cartouche ' + sh.signText + ' sur le nom principal' }],
           doute: 's\'applique à toute la voie « ' + g.name + ' » (' + g.segs.length +
                  ' segment' + (g.segs.length > 1 ? 's' : '') + ') : le cartouche est porté par la rue, pas par un segment'
+        });
+      }
+      return out;
+    }
+
+    /**
+     * 2.63.00 — LE CONTROLE INVERSE (demande de l'auteur, 28/12/2026) : le nom principal porte DEJA
+     * un cartouche Dxxx, alors que la rue se poursuit hors de cette Dxxx. L'ecusson vit sur la rue
+     * (nom + commune) : l'appli l'affiche aussi sur ces segments-la. Rend un report par rue, pose sur
+     * les SEULS segments en cause.
+     * ⚠️ Signalement, JAMAIS de ⚡ : un segment sans le numero est soit hors de la route (cartouche a
+     * retirer), soit prive de son alternatif (numero a ajouter). Rien dans Waze ne le tranche.
+     * Autoroutes et textes qui ne sont pas un numero de route : hors sujet.
+     * @param bdt Map id → numero BD TOPO, ou null si la comparaison n'a pas tourne.
+     */
+    function cartouchesDebordants(bdt) {
+      const out = [];
+      const n = k => k + ' segment' + (k > 1 ? 's' : '');
+      for (const g of cartInfo.values()) {
+        const num = numeroNu(g.signText);
+        if (!g.dejaCartouche || !REF.reRoute.test(num) || REF.reAutoroute.test(num)) continue;
+        const hors = g.segs.filter(s => !s.numeros.includes(num));
+        if (!hors.length) continue;
+        // Toute la rue porte un seul et meme AUTRE numero : c'est l'ecusson qui est faux.
+        const autres = new Set(g.segs.map(s => [...new Set(s.numeros)].join('|')));
+        const autre = autres.size === 1 ? [...autres][0] : '';
+        const faux = hors.length === g.segs.length && autre && !autre.includes('|');
+        const surIgn = bdt ? hors.filter(s => numeroNu(bdt.get(s.segId)) === num).length : 0;
+        const editables = hors.map(s => s.editable);
+        out.push({
+          cas: 'CART', seulementCartouche: true, cartoucheTrop: true, roadType: hors[0].roadType,
+          libelle: fmt({ name: g.name, cityName: g.city }),
+          segId: hors[0].segId, segIds: hors.map(s => s.segId),
+          geoms: hors.map(s => s.geom), geom: hors[0].geom,
+          centres: hors.map(s => s.centre), centre: hors[0].centre,
+          editables, editable: editables.some(Boolean),
+          nb: hors.length, disperse: false,
+          verrouilles: editables.filter(x => x === false).length,
+          ecarts: [{ champ: 'cartouche (principal)',
+                     avant: 'cartouche ' + num + ' sur le nom principal (' + n(g.segs.length) + ')',
+                     apres: faux ? 'la rue porte la ' + autre + ' en alternatif : cartouche à corriger'
+                       : n(hors.length) + ' sans la ' + num + ' en alternatif' }],
+          doute: faux ? 'le cartouche est porté par la rue, pas par un segment : vérifie le numéro avant de le changer'
+            : surIgn ? 'la BD TOPO (IGN) place ' + surIgn + ' de ces segments sur la ' + num +
+                ' : l\'alternatif y manque sans doute ; sinon, retire le cartouche du nom principal'
+            : 'si la rue quitte la ' + num + ', retire le cartouche du nom principal ; sinon, ajoute la ' + num + ' en alternatif'
         });
       }
       return out;
@@ -11415,14 +11928,17 @@
     sourceDonnees = { mode: null, raison: null };
     let donneesApi = null;
     try {
-      prog.etape('Lecture ' + deLieu(communeActive.nom), 0);      // duree inconnue : barre glissante
-      donneesApi = await chargerParApi(communeActive.bbox);
+      const nMorceaux = morceauxApi(communeActive.bbox, COTE_MAX_API).length;
+      prog.etape('Lecture ' + deLieu(communeActive.nom), nMorceaux > 1 ? nMorceaux : 0);   // 0 : barre glissante
+      donneesApi = await chargerParApi(communeActive.bbox, prog);
       sourceDonnees = { mode: 'api', raison: null };
     } catch (e) {
       if (e && e.annulation) throw e;
       sourceDonnees = { mode: 'balayage', raison: e.message || String(e) };
       log('lecture directe indisponible, repli sur le balayage : ' + sourceDonnees.raison);
     }
+    prog.verifier();
+    await chargerAnciennes(communeActive, prog);
     prog.verifier();
 
     if (donneesApi) {
@@ -11507,8 +12023,11 @@
     // DANS l'agglomeration : inutile de repasser toute la commune au zoom 17,
     // il suffit de couvrir les polygones, bien plus petits.
     // ------------------------------------------------------------------
-    if (options.controles.poiAgglo && listeAgglos.length) {
-      const cellulesPoi = await cellulesPourAgglos(listeAgglos);
+    if (options.controles.poiAgglo && (listeAgglos.length || REF.communePartout)) {
+      // Commune partout : les RPP se regardent sur toute la commune, donc sur son emprise.
+      const b = communeActive.bbox;
+      const cellulesPoi = await cellulesPourAgglos(REF.communePartout
+        ? [{ ring: [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]] }] : listeAgglos);
       prog.etape('POI résidentiels', cellulesPoi.length);
       let m = 0;
       for (const cel of cellulesPoi) {
@@ -11557,9 +12076,11 @@
     // Les reports cartouche-principal sont DEJA groupes par voie : on les ajoute
     // apres `regrouperFindings`, qui ne sait fusionner que des reports d'un
     // seul segment.
-    const cartFindings = CARTOUCHE_SUR_RUE_HORS_AGGLO ? await cartouchesPrincipal() : [];
+    const cartFindings = (CARTOUCHE_SUR_RUE_HORS_AGGLO || REF.communePartout) ? await cartouchesPrincipal() : [];
     zones.cartouche += cartFindings.length;
-    findings = findings.concat(cartFindings);
+    const cartTrop = REF.communePartout ? cartouchesDebordants(statsBdt.numeros || null) : [];
+    zones.cartoucheTrop = cartTrop.length;
+    findings = findings.concat(cartFindings, cartTrop);
     // Les reports POI rejoignent la meme liste : tout le rendu, le marquage
     // « traite » et la navigation fonctionnent deja dessus. Ils s'en distinguent
     // par `f.poi`, lu par `vueDe()` — un seul endroit decide de la famille.
@@ -11990,6 +12511,24 @@
    * rue. Le nom PRINCIPAL, lui, s'ecrit desormais en clair (voir
    * `contexteAdresse`), sans passer par la creation d'objets City/Street.
    */
+  /**
+   * Retire de la liste des alternatifs celui qui est DEVENU le principal, et rien d'autre (2.63.00).
+   * « D12 / — » + alt « Rue X / Commune » : une fois « Rue X / Commune » en principal, l'alternatif
+   * le repete. ⚠️ `alternateStreetIds` REMPLACE la liste : on reecrit donc la liste relue a l'instant,
+   * moins ce seul identifiant (meme geste que WME Caps Fixer). Un echec laisse le doublon, sans gravite.
+   */
+  async function retirerAltDouble(segmentId) {
+    try {
+      const s = await sdk.DataModel.Segments.getById({ segmentId });
+      const alts = (s && s.alternateStreetIds) || [];
+      if (!s || s.primaryStreetId == null || !alts.includes(s.primaryStreetId)) return false;
+      await sdk.DataModel.Segments.updateAddress({ segmentId, addressData: {
+        primaryStreetId: s.primaryStreetId,
+        alternateStreetIds: alts.filter(a => a !== s.primaryStreetId) } });
+      return true;
+    } catch (e) { log('alternatif en double non retiré, segment ' + segmentId, e); return false; }
+  }
+
   async function resoudreStreet(nom, nomVille, info) {
     const DM = sdk.DataModel;
     let city = null;
@@ -13085,6 +13624,7 @@
             });
             ecrits++;
             Object.assign(editionSeg(id), { nom: op.nom || '', ville });
+            if (REF.communePartout) await retirerAltDouble(id);
           }
         } else {
           // Alternatif : `addAlternateStreet` veut un ID, donc on resout encore.
@@ -14117,8 +14657,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           <button id="agn-fermer" title="Fermer">✕</button>
         </div>
         <div id="agn-onglets">
-          <button id="agn-donnees" title="Contours, commune, agglomération">☰</button>
-          <button class="agn-tab" data-vue="segments" title="Les écarts de nommage des segments (agglomération, cartouches, rédaction)">Segments <span class="agn-tab-n"></span></button>
+          <button id="agn-donnees" title="Contours et commune à traiter">☰</button>
+          <button class="agn-tab" data-vue="segments" title="Les écarts de nommage des segments (commune, cartouches, rédaction)">Segments <span class="agn-tab-n"></span></button>
           <button class="agn-tab" data-vue="adresses" title="Les écarts de numérotation : numéros de rue et POI résidentiels">Numérotation <span class="agn-tab-n"></span></button>
           <button class="agn-tab" data-vue="poi" title="Les écarts d'adresse sur les vrais POI (hors POI résidentiels)">POI <span class="agn-tab-n"></span></button>
           <button id="agn-aide-btn" title="Mode d'emploi : à quoi sert chaque bouton, ce que chaque contrôle vérifie, et les limites connues">❓</button>
@@ -14632,6 +15172,10 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     // navigue d'un ecart a l'autre et sort forcement de la commune — l'y ramener
     // serait du bruit, et la regle n°1 dit que le guidage se tait quand c'est fait.
     if (guidageDecale(communeActive, communeSousLeCentre())) return 'commune-decalee';
+    // Commune partout (2.63.00) : rien a tracer, l'analyse suit le choix de la commune.
+    if (REF.communePartout) {
+      return ui.volet && ui.volet.classList.contains('agn-volet-ouvert') ? 'volet-terminer' : 'analyse';
+    }
     // ⚠️ 2.58.00 : plus de releve de panneaux ni de pre-trace (source non
     // accreditee par Waze) — sans polygone ni declaration, le geste suivant est
     // TOUJOURS le trace a la main. Les etapes « agglo-sondage », « agglo-panneaux »,
@@ -14708,18 +15252,19 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
              'clic droit pour supprimer.' },
     // Le bilan de couverture ET le bouton : on veut qu'il soit LU avant d'etre
     // clique — c'est le dernier moment ou une agglomeration oubliee se rattrape.
-    'volet-terminer': { n: 3, cible: '#agn-volet-ok, .agn-avert-exh', dansVolet: true,
+    'volet-terminer': { n: 3, cible: '#agn-volet-ok, .agn-avert-exh', dansVolet: true, nPartout: 2,
       // ⚠️ « CE volet » ne designe rien : le bandeau de guidage vit dans la
       // FENETRE de travail, pas dans le volet. On le nomme par sa place (auteur,
       // 27/07). Les infobulles du bouton, elles, sont bien DANS le volet et
       // gardent « ce volet ».
       // ⚠️ On NOMME la commune : l'affirmation « c'est fait » ne vaut que si on
       // sait de quoi elle parle (27/07).
-      texte: () => 'Le zonage ' + deLieu(nomSuivi()) + ' est fait — referme le volet de gauche.',
-      suite: '⚠️ Assure-toi d\'abord que TOUTES les agglomérations sont tracées (bourg, ' +
+      texte: () => REF.communePartout ? nomSuivi() + ' est choisie — referme le volet de gauche.'
+        : 'Le zonage ' + deLieu(nomSuivi()) + ' est fait — referme le volet de gauche.',
+      suite: () => REF.communePartout ? '' : '⚠️ Assure-toi d\'abord que TOUTES les agglomérations sont tracées (bourg, ' +
              'villages, anciennes communes) : une agglomération oubliée passe en hors ' +
              'agglomération, et tous ses écarts seront faux.' },
-    analyse: { n: 3, cible: '#agn-scan',
+    analyse: { n: 3, nPartout: 2, cible: '#agn-scan',
       texte: () => 'Tout est prêt : lance l\'analyse ' + deLieu(nomSuivi()) + '.',
       suite: 'Rien ne sera enregistré — tu reliras chaque correction dans WME.' }
   };
@@ -14741,7 +15286,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     const perdue = etape === 'commune' && ui.communePerdue;
     const suite = mot(g.suite);
     bandeau.className = 'on';
-    bandeau.innerHTML = '<span class="agn-guide-n">' + g.n + '</span><b>' +
+    bandeau.innerHTML = '<span class="agn-guide-n">' + ((REF.communePartout && g.nPartout) || g.n) + '</span><b>' +
       (perdue ? 'La carte a quitté ' + esc(ui.communePerdue) + ' — choisis la commune à traiter.'
               : esc(mot(g.texte))) + '</b>' +
       (suite ? '<div class="agn-guide-suite">' + esc(suite) + '</div>' : '');
@@ -14817,6 +15362,9 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
    *    pays par la presence d'une source de panneaux — retiree partout.
    */
   const siPays = (code, html) => (REF.code === code ? html : '');
+  /** Le bloc n'apparait que si le pays distingue encore l'agglomeration (2.63.00). */
+  const siZonage = html => (REF.communePartout ? '' : html);
+  const selonZonage = (partout, zonage) => (REF.communePartout ? partout : zonage);
   /**
    * Le vocabulaire du decoupage, pris dans le referentiel.
    * ⚠️ `uniteLabel` est deja la (« département » / « provincia ») : c'est celui
@@ -14835,15 +15383,15 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
   function sectionsAide() {
     return [
       { id: 'demarrage', titre: '🚀 Démarrage rapide', ouvert: true, corps: `
-        <p class="agn-aide-video">🎬 <b><a href="https://drive.google.com/file/d/1f1zLZQvBatKcZv9dQ6dCtRN-VDXAiq6_/view" target="_blank" rel="noopener">Voir en vidéo : la zone bâtie, et les villages rattachés</a></b> — 1 minute, sur l'exemple de Gruissan. C'est le point sur lequel on se trompe le plus souvent.</p>
+        ${siZonage(`<p class="agn-aide-video">🎬 <b><a href="https://drive.google.com/file/d/1f1zLZQvBatKcZv9dQ6dCtRN-VDXAiq6_/view" target="_blank" rel="noopener">Voir en vidéo : la zone bâtie, et les villages rattachés</a></b> — 1 minute, sur l'exemple de Gruissan. C'est le point sur lequel on se trompe le plus souvent.</p>`)}
         <ol>
           <li><b>Charge les contours</b> de ${motUniteArticle()} : bouton <b>☰</b> puis
             <b>Contours communaux</b> → <b>${REF.sourceContours ? REF.sourceContours.libelle : 'Télécharger et charger'}</b>. Une fois pour toutes.</li>
           <li><b>Choisis la commune</b> dans la liste. Celles qui sont sous tes yeux
             remontent en tête (<b>📍 Sous les yeux</b>).</li>
-          <li><b>Délimite la zone bâtie</b> avec <b>＋ Tracer l'agglomération</b>, à la main :
+          ${siZonage(`<li><b>Délimite la zone bâtie</b> avec <b>＋ Tracer l'agglomération</b>, à la main :
             ce qui se trouve entre les panneaux d'entrée et de sortie, <b>pas</b> la limite
-            de commune.</li>
+            de commune.</li>`)}
           <li><b>Analyser la commune</b>. Rien n'est enregistré : le script lit, compare,
             et propose.</li>
           <li><b>Traite les écarts</b> onglet par onglet. ${siCorrecteur(
@@ -14886,7 +15434,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           voies — <b>c'est le format du pays regardé</b>, et il ne s'écrit pas pareil partout.</p>
         <div class="agn-aide-note">⚠️ Une ville que Waze porte sur des segments <b>sans aucun polygone</b>
           en face déclenche une alerte : il manque presque toujours un polygone, et sans lui le script
-          réclamerait le <b>retrait</b> de cette ville — une correction à l'envers.</div>` },
+          réclamerait le <b>retrait</b> de cette ville — une correction à l'envers.</div>`, zonage: true },
 
       { id: 'analyse', titre: '🔍 Lancer l\'analyse', corps: `
         <p><b>Analyser la commune</b> lit tout le territoire communal — pas seulement ce que
@@ -14899,18 +15447,21 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
         <p>Ce qui est écarté est <b>compté et dit</b> dans le bilan : hors commune, voies sans
           adressage, voies à règle propre. Un compteur qui baisse doit toujours s'expliquer.</p>` },
 
-      { id: 'selzone', titre: '🏘 Sélection rapide : en ville / hors ville', corps: `
+      { id: 'selzone', titre: selonZonage('🏘 Sélection rapide : avec ou sans commune', '🏘 Sélection rapide : en ville / hors ville'), corps: `
         <p>Deux boutons, sous <b>Analyser la commune</b>, qui <b>ne lancent aucune analyse</b> :
           ils sélectionnent dans WME, d'un clic, les segments selon ce que leur
           <b>nom principal déclare</b>.</p>
-        <table class="agn-aide-t">
+        ${selonZonage(`<table class="agn-aide-t">
+          <tr><td><b>🏘 Avec commune</b></td><td>Les segments dont le nom principal porte la commune. Le format <b>Village (Commune)</b> compte aussi.</td></tr>
+          <tr><td><b>🌾 Sans commune</b></td><td>Les segments dont le nom principal ne porte <b>aucune</b> ville : ceux qui suivent encore l'ancienne règle, et les voies qui n'en portent jamais (autoroutes, bretelles, voies ferrées).</td></tr>
+        </table>`, `<table class="agn-aide-t">
           <tr><td><b>🏘 En ville</b></td><td>Les segments dont le nom principal porte la ville — donc ceux qui <b>se déclarent en agglomération</b>. Le format <b>Village (Commune)</b> compte aussi.</td></tr>
           <tr><td><b>🌾 Hors ville</b></td><td>Les segments dont le nom principal ne porte <b>aucune</b> ville — donc ceux qui se déclarent hors agglomération.</td></tr>
         </table>
         <p>À quoi ça sert : <b>comparer d'un coup d'œil ce que les segments déclarent et où ils
           sont réellement</b>. Un segment sélectionné par 🏘 mais posé hors de ton polygone
           d'agglomération porte une ville de trop ; un segment resté non sélectionné à l'intérieur
-          du polygone en a probablement une qui manque.</p>
+          du polygone en a probablement une qui manque.</p>`)}
         <div class="agn-aide-note">⚠️⚠️ <b>Ces boutons ne voient que ce qui est affiché</b>, et
           c'est une limite de WME, pas du script : la carte ne descend les segments que
           <b>par vue</b>, et <b>lâche ceux qui en sortent</b> — on ne peut donc même pas cumuler
@@ -14924,8 +15475,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           plus grand en sélectionnant moins. Au-delà, <b>déplace la carte et reclique</b> :
           secteur par secteur.
           Les segments des communes voisines sont écartés, et comptés à part.
-          Une ville portée par un nom <b>alternatif</b> ne compte pas : hors agglomération,
-          c'est justement le nommage attendu.</div>` },
+          Une ville portée par un nom <b>alternatif</b> ne compte pas${siZonage(` : hors agglomération,
+          c'est justement le nommage attendu`)}.</div>` },
 
       { id: 'resultats', titre: '📋 Lire et traiter les résultats', corps: `
         <p>Trois onglets, trois sujets : <b>Segments</b> (le nommage), <b>Numérotation</b>
@@ -14968,15 +15519,17 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
         <p>Tout se décoche, dans <b>☰ → Contrôles</b>. Un contrôle décoché ne signale rien
           et le bilan le rappelle.</p>
         <table class="agn-aide-t">
-          ${siControle("nommageZone", `<tr><td><b>Nommage agglo / hors agglo</b></td><td>Le cœur : en agglomération une voie porte la ville, hors agglomération elle ne la porte pas — et le numéro de route passe au principal.<br>⚠️ <b>Y compris sur les parkings et les voies privées</b>, qui sont pourtant exclus du reste de l'audit : leur nom n'est pas jugé (une absence de nom n'y est pas une anomalie), mais une <b>ville en trop hors agglomération</b> y est une faute comme partout ailleurs. Ces reports portent le cas <b>H-VP</b> ; la ville se retire <b>à la main</b>, aucune correction automatique n'est proposée sur ces voies.</td></tr>`)}
-          ${siControle("cartouches", `<tr><td><b>Cartouches</b></td><td>Un numéro de route (Dxxx, Nxxx, Cxxx) doit porter son écusson. ⚠️ En agglomération, <b>aucun cartouche sur un nom de rue en principal</b>.</td></tr>`)}
-          ${siControle("bretelles", `<tr><td><b>Bretelles${siControle("rocades", ' · Rocades')}</b></td><td>Ne portent <b>jamais</b> de ville.</td></tr>`)}
+          ${selonZonage(`<tr><td><b>Nommage : la commune partout</b></td><td>Le cœur : tout segment porte sa commune, avec le nom de voie en principal et le numéro de route en alternatif. Les autoroutes et voies express n'en portent pas.<br>Un segment <b>sans commune en principal</b> suit le plus souvent l'ancienne règle hors agglomération : il a son propre groupe, à reprendre au fil de tes éditions. Un alternatif <span class="agn-aide-ex">D12 / Commune</span> déjà en place est accepté.<br>Les parkings et les voies privées ne sont regardés que si tu coches « Inclure parkings et voies privées ».</td></tr>`, '')}
+          ${siZonage(siControle("nommageZone", `<tr><td><b>Nommage agglo / hors agglo</b></td><td>Le cœur : en agglomération une voie porte la ville, hors agglomération elle ne la porte pas — et le numéro de route passe au principal.<br>⚠️ <b>Y compris sur les parkings et les voies privées</b>, qui sont pourtant exclus du reste de l'audit : leur nom n'est pas jugé (une absence de nom n'y est pas une anomalie), mais une <b>ville en trop hors agglomération</b> y est une faute comme partout ailleurs. Ces reports portent le cas <b>H-VP</b> ; la ville se retire <b>à la main</b>, aucune correction automatique n'est proposée sur ces voies.</td></tr>`))}
+          ${siControle("cartouches", `<tr><td><b>Cartouches</b></td><td>Un numéro de route (Dxxx, Nxxx, Cxxx) doit porter son écusson.${selonZonage(' Si <b>tous</b> les segments d\'une voie nommée sont sur la même Dxxx, le cartouche va aussi sur son nom principal ; un seul segment hors de la Dxxx, et on ne le pose pas.', ' ⚠️ En agglomération, <b>aucun cartouche sur un nom de rue en principal</b>.')}</td></tr>`)}
+          ${siControle("bretelles", `<tr><td><b>Bretelles</b></td><td>Ne portent <b>jamais</b> de ville.</td></tr>`)}
+          ${siControle("rocades", `<tr><td><b>Rocades</b></td><td>De type « Autoroute, voie express » : <b>jamais</b> de ville. D'un autre type : la commune, comme les autres voies.</td></tr>`)}
           ${siControle("rails", `<tr><td><b>Voies ferrées, pistes, ferries</b></td><td><b>Jamais de ville</b>, dans les trois cas. Le <b>nom</b>, lui, suit trois règles distinctes : une <b>voie ferrée</b> n'en porte <b>ni en principal ni en alternatif</b> ; une <b>piste d'aéroport</b> peut porter son <b>code OACI</b> ; un <b>ferry</b> n'en porte pas en principal.</td></tr>`)}
-          ${siControle("giratoires", `<tr><td><b>Giratoires</b></td><td>Sans nom ; la ville suit la zone (et le format « Village (Commune) » s'il y a lieu).</td></tr>`)}
+          ${siControle("giratoires", `<tr><td><b>Giratoires</b></td><td>${selonZonage('Sans nom, avec la commune.', 'Sans nom ; la ville suit la zone (et le format « Village (Commune) » s\'il y a lieu).')}</td></tr>`)}
           ${siControle("abreviations", `<tr><td><b>Abréviations</b></td><td>« Av. », « Bd », « Rte »… à écrire en toutes lettres.</td></tr>`)}
           ${siControle("contractions", `<tr><td><b>Contractions</b></td><td>« St- » pour Saint-, « R. Poincaré »…</td></tr>`)}
           ${siControle("majuscule", `<tr><td><b>Minuscule initiale</b></td><td>Un nom de voie commence par une majuscule.</td></tr>`)}
-          ${siControle("nomComposite", `<tr><td><b>Numéro collé au nom</b></td><td>« D980 - Route de… » est <b>interdit</b> : le numéro va au principal hors agglo, ou en alternatif en agglo, jamais collé au nom.</td></tr>`)}
+          ${siControle("nomComposite", `<tr><td><b>Numéro collé au nom</b></td><td>« D980 - Route de… » est <b>interdit</b> : ${selonZonage('le numéro va en alternatif', 'le numéro va au principal hors agglo, ou en alternatif en agglo')}, jamais collé au nom.</td></tr>`)}
           ${siControle("fonctionDirection", `<tr><td><b>Fonction ou direction</b></td><td>« vers X », « accès Y » n'appartiennent pas au nom.</td></tr>`)}
           ${siControle("redactionDico", `<tr><td><b>Rédaction : dictionnaire FR</b></td><td>Confronte le nom au <b>dictionnaire communautaire français</b> (~1 430 règles) et propose le nom corrigé : abréviations que les contrôles ci-dessus ne voient pas (« Che », « Pl », « Imp », « Sq »), titres (« Dr », « Gal », « Cdt », « Mal »), <b>accents manquants</b>, espaces en trop, « St-Jean ».</td></tr>`)}
           ${siControle("fari", `<tr><td><b>Feux obligatoires</b></td><td>L'attribut <i>obbligo di accensione dei fari</i> doit être posé <b>hors du centro abitato</b>, et retiré à l'intérieur. Le script compare l'attribut à la zone.</td></tr>`)}
@@ -15009,12 +15562,16 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           te laisser écrire le bon que t'en suggérer un faux.</div>`)}` },
 
       { id: 'numerotation', titre: '🔢 Numérotation : numéros et POI résidentiels', corps: `
-        <p>Règle française : <b>en agglomération le numéro est porté par le segment</b> (HN),
+        ${selonZonage(`<p>Règle française : <b>le numéro va sur le segment</b> (HN), partout. Un
+          <b>lieu résidentiel</b> (RPP) reste l'exception : entrée sur une autre voie que l'adresse,
+          numéro refusé parce qu'une rue du même nom le porte déjà, adresse sur un giratoire. Le script
+          montre donc les RPP à regarder.</p>`, `<p>Règle française : <b>en agglomération le numéro est porté par le segment</b> (HN),
           <b>hors agglomération par un POI résidentiel</b> (RPP). Le script cherche donc les
-          deux situations inverses.</p>
+          deux situations inverses.</p>`)}
         <table class="agn-aide-t">
-          <tr><td><b>Numéro hors agglo</b></td><td>Proposé à la conversion en POI résidentiel.${siCorrecteur(' Le ⚡ crée le POI à la position du numéro, lui donne l\'adresse, <b>reprend son point d\'entrée</b>, puis retire le numéro — et si l\'une des étapes échoue, il revient en arrière plutôt que de laisser une adresse en double.')}</td></tr>
-          <tr><td><b>RPP en agglo</b></td><td>Souvent <b>légitime</b> : l'entrée donne sur une autre voie que l'adresse postale, ce qu'un numéro porté par le segment ne sait pas exprimer. Le script ne tranche donc pas… sauf quand il peut le prouver.</td></tr>
+          ${siZonage(`<tr><td><b>Numéro hors agglo</b></td><td>Proposé à la conversion en POI résidentiel.${siCorrecteur(' Le ⚡ crée le POI à la position du numéro, lui donne l\'adresse, <b>reprend son point d\'entrée</b>, puis retire le numéro — et si l\'une des étapes échoue, il revient en arrière plutôt que de laisser une adresse en double.')}</td></tr>`)}
+          ${selonZonage(`<tr><td><b>« Village (Commune) »</b></td><td>Un RPP qui porte une ville de village n'est pas signalé : elle sera transférée par Waze. Il est compté dans le bilan.</td></tr>`, '')}
+          <tr><td><b>${selonZonage('RPP à vérifier', 'RPP en agglo')}</b></td><td>Souvent <b>légitime</b> : l'entrée donne sur une autre voie que l'adresse postale, ce qu'un numéro porté par le segment ne sait pas exprimer. Le script ne tranche donc pas… sauf quand il peut le prouver.</td></tr>
           <tr><td><b>… doublon</b></td><td>Le même numéro est déjà posé sur la même rue, tout près : le POI fait double emploi.</td></tr>
           <tr><td><b>… accès sur sa propre voie</b></td><td>Le point d'accès du POI donne sur la voie de son adresse : il n'exprime aucun décalage.</td></tr>
           <tr><td><b>… le long de sa rue</b></td><td>Faute de point d'accès, le POI longe la rue qu'il déclare — un numéro dirait la même chose.</td></tr>
@@ -15022,7 +15579,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           <tr><td><b>📷 photo</b></td><td>Un RPP photographié a été posé par quelqu'un venu sur place. Il reste signalé, <b>en fin de liste</b>, avec la mention : regarde-le de près avant de le supprimer.</td></tr>
         </table>
         <p><b>📏 Une mesure, et pas une règle.</b> Un contrôle <b>décoché par défaut</b> compte les
-          numéros posés, <b>en agglomération</b>, sur un segment dont le <b>nom principal est un
+          numéros posés${siZonage(', <b>en agglomération</b>,')} sur un segment dont le <b>nom principal est un
           numéro de route</b> (« D121 ») plutôt qu'une adresse postale. Il donne aussi combien
           d'entre eux gardent un vrai nom de rue <b>en alternatif</b>.</p>
         <div class="agn-aide-note">⚠️ Ces cas <b>ne sont pas des écarts</b> et n'ont <b>aucun bouton
@@ -15087,7 +15644,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
       { id: 'limites', titre: '⚠️ Limites et messages fréquents', corps: `
         <table class="agn-aide-t">
           <tr><td><b>Territoire indéterminé</b></td><td>Le script attend d'être sûr du <b>pays regardé</b> avant d'appliquer ses règles — les appliquer ailleurs abîmerait la carte. <b>Choisis une commune</b> : cela suffit. Sinon, zoome à 14 ou plus.</td></tr>
-          <tr><td><b>Numéros non chargés</b></td><td>WME ne descend les numéros de rue qu'<b>à partir du zoom 18</b>. La conversion cadre elle-même la carte pour les faire venir.</td></tr>
+          <tr><td><b>Numéros non chargés</b></td><td>WME ne descend les numéros de rue qu'<b>à partir du zoom 18</b>.</td></tr>
           <tr><td><b>POI résidentiels absents</b></td><td>Ils ne sont servis qu'à partir du <b>zoom 17</b> — d'où la voie rapide, qui ne dépend pas du zoom.</td></tr>
           <tr><td><b>« a un numéro de rue invalide »</b></td><td><b>Ce n'est pas un doublon d'adresse</b>, malgré ce que le message laisse croire. Refus de WME sur <b>un numéro précis</b>, qui persiste <b>même après avoir supprimé et enregistré</b> le numéro de rue du même nom — et le numéro de rue, lui, reste acceptable : seul le lieu est bloqué. C'est un <b>résidu côté serveur Waze</b>, invisible dans l'éditeur. Rien à corriger sur la carte : annule, et signale l'adresse exacte au staff, qui sait la purger. Le script <b>recopie ce message et l'explique</b> dans un bandeau, car l'alerte de WME s'affiche derrière sa fenêtre.</td></tr>
           <tr><td><b>Deux infobulles superposées</b></td><td>D'autres scripts posent aussi leur bulle au survol de la carte, et les deux se recouvrent — le script <b>ne peut pas arbitrer chez le voisin</b>. Décoche <b>Infobulle au survol</b> dans <b>☰ → Surlignage sur la carte</b> : le reste de l'affichage (surlignage, couleurs) est conservé. Pour savoir quel script pose l'autre bulle : clic droit dessus → <b>Inspecter</b>, son identifiant nomme presque toujours le script.</td></tr>
@@ -15141,7 +15698,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
 
   /** Rend l'aide : sections repliables + pied de page avec les liens. */
   function construireAide() {
-    return sectionsAide().map(s => `
+    return sectionsAide().filter(s => !(s.zonage && REF.communePartout)).map(s => `
       <div class="agn-aide-s">
         <div class="agn-aide-h${s.ouvert ? ' on' : ''}" data-aide="${s.id}">
           <span class="agn-chev">${s.ouvert ? '▾' : '▸'}</span>${s.titre}
@@ -15278,6 +15835,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     };
     mettre('contours', metaContours ? metaContours.nb + ' communes' : 'aucun');
     mettre('commune', communeActive ? communeActive.nom : 'aucune');
+    if (REF.communePartout) return;      // section « Agglomération » masquée
     const n = communeActive ? (agglos[communeActive.code] || []).length : 0;
     mettre('agglo', !communeActive ? '—'
       : n ? n + ' polygone' + (n > 1 ? 's' : '')
@@ -15360,7 +15918,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
               <span>Seuil — limite communale</span>
               <input type="number" id="agn-r-seuil-commune" min="70" max="95" step="5"> %</label>
             <button class="agn-sb-b" id="agn-r-seuils-defaut" title="Remet les deux seuils à 80 %">Seuils par défaut</button>
-            <label class="agn-sb-c"><input type="checkbox" id="agn-r-sansadresse" title="Parkings et voies privées sont exclus par défaut : une absence de nom n'y est pas une anomalie. Les inclure les audite comme n'importe quelle voie (nom, rédaction, zone). ⚠️ Sans cocher, une ville en trop hors agglomération est signalée quand même : c'est une faute quel que soit le type de voie.">
+            <label class="agn-sb-c"><input type="checkbox" id="agn-r-sansadresse" title="Parkings et voies privées sont exclus par défaut : une absence de nom n'y est pas une anomalie. Les inclure les audite comme n'importe quelle voie (nom, rédaction, zone). ⚠️ Sans cocher, une ville en trop hors agglomération est signalée quand même, dans les pays qui distinguent l'agglomération.">
               Inclure parkings et voies privées</label>
             <label class="agn-sb-c"><input type="checkbox" id="agn-r-alt" title="Un nom alternatif en trop est souvent légitime (voie connue sous plusieurs noms) : désactivé par défaut pour ne pas noyer les vrais écarts.">
               Signaler les noms alternatifs surnuméraires</label>`)}
@@ -15383,21 +15941,21 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
               <label class="agn-sb-c"><input type="checkbox" id="agn-r-segcarte" title="Surligner les segments en écart sur la carte"> carte</label></div>
             <div class="agn-sb-oc"><b>Adresses</b>
               <label class="agn-sb-c"><input type="checkbox" id="agn-r-adrtable" title="Lister les écarts d'adressage dans l'onglet Numérotation"> tableau</label>
-              <label class="agn-sb-c"><input type="checkbox" id="agn-r-adrcarte" title="Marquer les numéros de rue et POI en écart sur la carte : disque plein pour un numéro hors agglomération, anneau pour un RPP en agglomération"> carte</label></div>
+              <label class="agn-sb-c"><input type="checkbox" id="agn-r-adrcarte" title="Marquer les numéros de rue et POI en écart sur la carte : disque plein pour un numéro, anneau pour un RPP"> carte</label></div>
             <div class="agn-sb-oc"><b>POI</b>
               <label class="agn-sb-c"><input type="checkbox" id="agn-r-poitable" title="Lister les écarts d'adresse des vrais POI dans l'onglet POI"> tableau</label>
               <label class="agn-sb-c"><input type="checkbox" id="agn-r-poicarte" title="Marquer sur la carte les POI dont l'adresse est en écart"> carte</label></div>`)}
           ${sect('surlignage', 'Surlignage sur la carte', `
             <label class="agn-sb-c"><input type="checkbox" id="agn-r-surligner" title="Peint les segments et les points en écart directement sur la carte">
               Surligner les écarts sur la carte</label>
-            ${aide('ℹ️ Disque et anneau', `Numéro de rue hors agglo = disque plein ·
-              RPP en agglo = anneau.`)}
+            ${aide('ℹ️ Disque et anneau', `Numéro de rue = disque plein ·
+              RPP = anneau.`)}
             <label class="agn-sb-c"><input type="checkbox" id="agn-r-bulle" title="Affiche le détail de l'écart dans une infobulle quand la souris passe sur un segment ou un point signalé. À décocher si un autre script pose déjà sa propre infobulle au survol : les deux se recouvrent.">
               Infobulle au survol</label>
             <div id="agn-r-couleurs"></div>
             <button class="agn-sb-b" id="agn-r-reset" title="Remet les couleurs d'origine">Couleurs par défaut</button>`)}
           ${sect('navigation', 'Navigation', `
-            <label class="agn-sb-c"><input type="checkbox" id="agn-r-guidage" title="Met en avant le geste suivant tant qu'il reste quelque chose à faire : choisir la commune, délimiter l'agglomération, lancer l'analyse. À décocher quand l'outil est dans les doigts.">
+            <label class="agn-sb-c"><input type="checkbox" id="agn-r-guidage" title="Met en avant le geste suivant tant qu'il reste quelque chose à faire : choisir la commune, lancer l'analyse. À décocher quand l'outil est dans les doigts.">
               Guidage pas à pas</label>
             <label class="agn-sb-c"><input type="checkbox" id="agn-r-zoom" title="Recentre la carte sur le segment quand tu cliques un écart">
               Cadrer sur le segment au clic</label>
@@ -15600,7 +16158,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     const zoneCouleurs = q('#agn-r-couleurs');
     const peindre = () => {
       zoneCouleurs.innerHTML = '';
-      for (const [cle, f] of Object.entries(FAMILLES)) {
+      for (const [cle, f] of famillesDuPays()) {
         const l = el(`<label class="agn-sb-col" title="Couleur de cette famille d'écarts sur la carte">
             <input type="color" value="${options.couleurs[cle] || f.defaut}">
             <span>${f.libelle}</span></label>`);
@@ -15611,6 +16169,10 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
       }
     };
     peindre();
+    // Repeint seulement quand le pays change (la liste des familles en depend).
+    let couleursPour = REF.code;
+    ui.peindreCouleurs = () => { if (couleursPour !== REF.code) { couleursPour = REF.code; peindre(); } };
+    majHabillage();
     q('#agn-r-reset').onclick = () => {
       for (const [cle, f] of Object.entries(FAMILLES)) options.couleurs[cle] = f.defaut;
       saveUI(); peindre(); redrawEcarts(null);
@@ -16489,7 +17051,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     let montrer = false;
     if (pays.etat === 'hors') montrer = true;
     else if (pays.etat === 'inconnu' && communeActive) {
-      montrer = !!(agglos[communeActive.code] || []).length || !!sansAgglo[communeActive.code];
+      montrer = !!REF.communePartout || !!(agglos[communeActive.code] || []).length || !!sansAgglo[communeActive.code];
     }
     z.innerHTML = montrer
       ? '<div class="agn-alerte-bloc">' + (pays.etat === 'hors' ? '⛔ ' : '⏳ ') + messagePays() + '</div>'
@@ -16567,8 +17129,26 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     if (cible && cible.focus) cible.focus();
   }
 
+  /**
+   * Ce que l'interface montre selon la regle du pays (2.63.00). Commune partout : plus de section
+   * « Agglomération », plus de seuil d'entree d'agglo, et la selection rapide parle de commune.
+   * Les polygones deja traces restent en memoire et dans les sauvegardes.
+   */
+  function majHabillage() {
+    const partout = !!REF.communePartout;
+    const sec = ui.sections && ui.sections.agglo;
+    if (sec) sec.style.display = partout ? 'none' : '';
+    const seuil = document.getElementById('agn-r-seuil-agglo');
+    if (seuil && seuil.closest('label')) seuil.closest('label').style.display = partout ? 'none' : '';
+    const poser = (b, txt) => { if (b && b.textContent !== txt) b.textContent = txt; };
+    poser(ui.btnSelVille, tr(partout ? '🏘 Avec commune' : '🏘 En ville'));
+    poser(ui.btnSelHors, tr(partout ? '🌾 Sans commune' : '🌾 Hors ville'));
+    if (ui.peindreCouleurs) ui.peindreCouleurs();
+  }
+
   function renderAgglos() {
     const focusAvant = memoFocus(ui.listeAgglos);
+    majHabillage();
     // Garde-fou territorial (v2.03). ⚠️⚠️ DEUX cas a ne pas confondre :
     //  - « hors » (etranger DEMONTRE) : on ferme tout, tracage compris ;
     //  - « inconnu » : on ne ferme QUE l'analyse. Bloquer le tracage y serait
@@ -16597,6 +17177,13 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
       majBandeauPays();        // et le bandeau n'a plus de raison d'etre
       majBoutonsZone();
       majGuidage();
+      return;
+    }
+    // Commune partout : aucun zonage a attendre, la commune suffit.
+    if (REF.communePartout) {
+      ui.btnScan.disabled = !paysServi() || !!edition;
+      ui.listeAgglos.innerHTML = '';
+      majResumeSections(); majBandeauPays(); majBoutonsZone(); majGuidage();
       return;
     }
     const liste = agglos[communeActive.code] || [];
@@ -17036,6 +17623,13 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
    * de carte : le filtre par emprise n'est pas cosmetique (meme piege que le
    * garde-fou territorial, v2.03).
    */
+  const TITRE_SEL_PARTOUT = {
+    ville: 'Sélectionne, parmi les segments affichés, ceux qui portent la commune en nom principal. ' +
+           'Ne porte que sur ce qui est chargé à l\'écran.',
+    horsVille: 'Sélectionne, parmi les segments affichés, ceux dont le nom principal ne porte AUCUNE ' +
+           'commune : ancienne règle, ou voies qui n\'en portent jamais (autoroutes, bretelles, voies ferrées). ' +
+           'Ne porte que sur ce qui est chargé à l\'écran.'
+  };
   const TITRE_SEL = {
     ville: 'Sélectionne, parmi les segments affichés, ceux qui portent la ville ' +
            'en nom principal — donc ceux qui se déclarent EN agglomération. ' +
@@ -17063,7 +17657,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
         ? 'Choisis d\'abord une commune : le script a besoin de son nom et de son contour.'
         : !enFr ? 'Territoire non pris en charge : aucun référentiel de nommage ne le sert.'
         : edition ? 'Édition d\'un tracé en cours (💾 pour enregistrer, Échap pour annuler).'
-        : TITRE_SEL[zone];
+        : (REF.communePartout ? TITRE_SEL_PARTOUT : TITRE_SEL)[zone];
     });
     if (ui.zoneInfo && !dispo) ui.zoneInfo.innerHTML = '';
   }
@@ -17677,11 +18271,18 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     const l1 = '📏 BD TOPO (IGN) : ' + b.rapproches + ' segment(s) rapproché(s) sur ' + b.segments +
       ', ' + b.troncons + ' tronçon(s) lu(s). Numéros de route : ' + b.concordants + ' concordant(s), ' +
       b.absents + ' absent(s) de Waze.';
-    const l2 = tot ? 'Zone urbaine IGN et agglomérations tracées : accord sur ' +
+    const l2 = tot && !REF.communePartout ? 'Zone urbaine IGN et agglomérations tracées : accord sur ' +
       Math.round(100 * (z.urbainAgglo + z.ruralHors) / tot) + ' % des segments ; ' + z.urbainHors +
       ' urbain(s) pour l\'IGN hors de tes agglomérations, ' + z.ruralAgglo + ' rural(aux) dedans.' : '';
     return '<div class="agn-stat" title="' + esc('BD TOPO (IGN), source accréditée par Waze pour l\'affichage et la comparaison. Aucune correction n\'en découle. La zone urbaine de l\'IGN n\'est pas l\'agglomération du Code de la route : simple repère.') + '">' +
       esc(l1) + (l2 ? '<br>' + esc(l2) : '') + '</div>';
+  }
+
+  function bandeauAnciennes() {
+    if (!REF.communePartout || !anciennes.erreur) return '';
+    return `<div class="agn-stat agn-alerte"><b>⚠ Communes déléguées et associées non lues.</b><br>
+      Elles gardent leur ville, par exemple « Lomme (Lille) ». Vérifie la commune avant de corriger une ville,
+      ou relance l'analyse.<br><span style="opacity:.85">Motif : ${esc(anciennes.erreur)}</span></div>`;
   }
 
   function bandeauSource() {
@@ -17744,7 +18345,9 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     return [...lastScan.zones.villes.entries()]
       .map(([nom, v]) => ({ nom, total: v.total, dans: v.dansPolygone,
                             voisine: !!communeVoisineDeNom(nom, communes, codeActif),
-                            degre: v.dansPolygone === 0 ? 'aucun'
+                            degre: REF.communePartout
+                              ? (communeVoisineDeNom(nom, communes, codeActif) ? 'aucun' : null)
+                              : v.dansPolygone === 0 ? 'aucun'
                               : (v.dansPolygone / v.total < bas ? 'presque' : null) }))
       .filter(v => v.degre)
       .sort((a, b) => b.total - a.total);
@@ -17769,11 +18372,12 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     const liste = voisines.map(v => '<b>' + esc(v.nom) + '</b> (' + v.total + ')').join(', ');
     return '<div class="agn-alerte-bloc agn-info-bloc">ℹ️ <b>' + total + ' segment(s) portent le nom ' +
       'd\'une commune voisine</b> : ' + liste + '.<br>' +
-      'Ils sont pourtant dans ' + esc(communeActive ? communeActive.nom : 'cette commune') +
-      ' : c\'est leur <b>adresse</b> qui est fausse, pas le zonage. ' +
-      '<b>Rien à tracer</b> — les corrections proposées rétablissent déjà ' +
-      esc(communeActive ? communeActive.nom : 'la commune') +
-      ', et ces segments forment leurs propres reports dans la liste.</div>';
+      (REF.communePartout ? 'Une voie qui longe la limite peut garder cette commune. Pour les autres, la correction ' +
+        'proposée remet ' + esc(communeActive ? communeActive.nom : 'la commune') + '.</div>'
+        : 'Ils sont pourtant dans ' + esc(communeActive ? communeActive.nom : 'cette commune') +
+          ' : c\'est leur <b>adresse</b> qui est fausse, pas le zonage. <b>Rien à tracer</b> — ' +
+          'les corrections proposées rétablissent déjà ' + esc(communeActive ? communeActive.nom : 'la commune') +
+          ', et ces segments forment leurs propres reports dans la liste.</div>');
   }
 
   function bandeauVillesSansPolygone() {
@@ -17853,7 +18457,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
           'décoché : il concerne environ la moitié des POI. Coche-le dans les réglages ' +
           'quand tu veux t\'y attaquer.</span>') +
       (p.erreur ? '<br><span class="agn-alerte">Audit des POI : ' + esc(p.erreur) + '</span>' : '') +
-      '</div>' + bandeauInterrompu() + bandeauSource();
+      '</div>' + bandeauInterrompu() + bandeauSource() + bandeauAnciennes();
   }
 
   function renderResults() {
@@ -17873,7 +18477,9 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
         ? `<div class="agn-stat">
         <b>${s.ecarts}</b> segment(s) en écart sur <b>${s.analyses}</b> analyses à ${esc(communeActive.nom)}${
           s.lignes && s.lignes !== s.ecarts ? ', regroupés en <b>' + s.lignes + '</b> report(s)' : ''}.<br>
-        ${z.agglo} en agglo · ${z.hors} hors agglo · ${z.cheval} à couper (agglo) · ${z.limCom} à couper (commune)${
+        ${REF.communePartout
+          ? `${z.sansCommune} sans commune en principal (ancienne règle) · ${z.limCom} à couper (commune)`
+          : `${z.agglo} en agglo · ${z.hors} hors agglo · ${z.cheval} à couper (agglo) · ${z.limCom} à couper (commune)`}${
           z.mitoyen ? ' · <span title="Voies qui épousent la limite entre deux communes : chacune en possède un côté. Elles portent déjà le nom de la commune, il n\'y a rien à couper.">' +
             z.mitoyen + ' mitoyenne(s) conformes</span>' : ''}${
           z.limComRien ? ' · <span title="À cheval sur la limite communale, mais sans aucun nom ni ville — ni en principal, ni en alternatif. Les couper donnerait deux moitiés identiques à l\'originale : il n\'y a rien à corriger.">' +
@@ -17884,15 +18490,16 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
             z.sansPanneau + ' sans panneau, ville laissée à l\'éditeur</span>' : ''}${
           z.limitrophe ? ' · ' + z.limitrophe + ' débordent légèrement' : ''}${
           z.cartouche ? ' · ' + z.cartouche + ' cartouche(s) à poser' : ''}${
+          z.cartoucheTrop ? ' · ' + z.cartoucheTrop + ' cartouche(s) à vérifier' : ''}${
           z.special ? ' · ' + z.special + ' voie(s) à règle propre' : ''}${
           z.giratoire ? ' · ' + z.giratoire + ' giratoire(s)' : ''}.<br>
         Ignorés : ${s.skipped.horsCommune} hors commune, ${s.skipped.sansAdresse} sans adressage${
           z.villeSansAdressage ? '<span title="Voies privées et parkings : leur nom n\'est pas audité (une absence de nom n\'y est pas une anomalie), mais hors agglomération le nom principal ne porte jamais de ville. Ceux-là sont donc signalés quand même.">' +
             ' (dont <b>' + z.villeSansAdressage + '</b> signalé(s) pour une ville en trop)</span>' : ''}, ${s.skipped.horsRegle} règles propres.
-      </div>${bandeauVillesSansPolygone()}${bandeauCommunesVoisines()}${bandeauInterrompu()}${bandeauSource()}${bandeauBdTopo()}`
+      </div>${bandeauVillesSansPolygone()}${bandeauCommunesVoisines()}${bandeauInterrompu()}${bandeauSource()}${bandeauAnciennes()}${bandeauBdTopo()}`
         : `<div class="agn-stat">
         ${s.adr ? '<b>' + s.adr.hnLus + '</b> numéro(s) lu(s) à ' + esc(communeActive.nom) +
-            (options.controles.hnHorsAgglo
+            (REF.communePartout ? '.' : options.controles.hnHorsAgglo
               ? ', dont <b>' + s.adr.hnHorsAgglo + '</b> hors agglomération.'
               : '<span title="Ils ont été lus pour repérer les POI résidentiels qui font doublon avec un numéro déjà posé.">' +
                 ' (contrôle « numéros hors agglomération » décoché).</span>') +
@@ -17907,14 +18514,17 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
             (options.controles.hnSurRoute
               ? '<br><span title="Mesure demandée par un éditeur, sans valeur normative : aucune règle française n\'interdit ce cas à ce jour.">📏 Mesure' +
                 (s.adr.hnSurRoute
-                  ? ' : <b>' + s.adr.hnSurRoute + '</b> numéro(s) en agglomération sur une voie ' +
+                  ? ' : <b>' + s.adr.hnSurRoute + '</b> ' + (REF.communePartout ? 'numéro(s) sur une voie ' : 'numéro(s) en agglomération sur une voie ') +
                     'dont le nom principal est un numéro de route, dont <b>' +
                     s.adr.hnSurRouteAvecAlt + '</b> avec un nom de rue en alternatif.'
-                  : ' : <b>aucun</b> numéro en agglomération sur une voie nommée « Dxxx » ' +
+                  : ' : <b>aucun</b> ' + (REF.communePartout ? 'numéro sur une voie nommée « Dxxx » ' : 'numéro en agglomération sur une voie nommée « Dxxx » ') +
                     'ici — le contrôle a bien tourné, cette commune n\'a pas le cas.') +
                 '</span>'
               : '') + '<br><b>' +
-            s.adr.poiLus + '</b> POI résidentiel(s), dont <b>' + s.adr.poiAgglo + '</b> en agglomération' +
+            s.adr.poiLus + '</b> POI résidentiel(s), dont <b>' + s.adr.poiAgglo + '</b> ' +
+            (REF.communePartout ? 'à regarder' : 'en agglomération') +
+            (s.adr.poiVillage ? ' · <span title="Ville « Village (Commune) » : elle sera transférée par Waze. Laissés tels quels.">' +
+              s.adr.poiVillage + ' de village</span>' : '') +
             // v2.19 — DIRE ce que les nuances ont tranché, et surtout ce
             // qu'elles ont ÉCARTÉ : un compte qui baisse sans explication se
             // lit comme un audit qui ne voit plus rien.
@@ -17934,7 +18544,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
               ? '<br><span style="opacity:.8">La conversion cadre elle-même sur les numéros : ' +
                 'WME ne les charge qu\'à partir du zoom ' + ZOOM_NUMEROS + '.</span>' : '')
           : 'Analyse non lancée.'}
-      </div>${bandeauVillesSansPolygone()}${bandeauCommunesVoisines()}${bandeauInterrompu()}${bandeauSource()}`;
+      </div>${bandeauVillesSansPolygone()}${bandeauCommunesVoisines()}${bandeauInterrompu()}${bandeauSource()}${bandeauAnciennes()}`;
     }
     ui.results.innerHTML = '';
     indexCourant = -1;
@@ -17989,7 +18599,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
         parFamille.get(cle).push(f);
       });
 
-    for (const [cle, fam] of Object.entries(FAMILLES)) {
+    for (const [cle, fam] of famillesDuPays()) {
       const membres = parFamille.get(cle);
       if (!membres || !membres.length) continue;
       const grp = el(`<div class="agn-grp" data-fam="${cle}">
