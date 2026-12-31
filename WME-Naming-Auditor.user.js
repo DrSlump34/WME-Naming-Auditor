@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.63.02
+// @version      2.63.03
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -16487,6 +16487,9 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
 
   function ouvrirOverlay() {
     ui.overlay.style.display = '';
+    // 2.63.03 (kpouer, 31/12/2026) : reduite PUIS fermee, elle se rouvrait a sa pleine hauteur avec le corps encore masque,
+    // donc vide. On la deplie AVANT de la placer : la hauteur de travail revient, et le volet s'il etait ouvert.
+    basculerRepli(false);
     // On reprend la position d'avant la fermeture, mais recalee : WME a pu
     // ouvrir son panneau d'edition entre-temps, ou l'ecran changer de taille.
     placerFenetre(parseInt(ui.overlay.style.left, 10), parseInt(ui.overlay.style.top, 10),
