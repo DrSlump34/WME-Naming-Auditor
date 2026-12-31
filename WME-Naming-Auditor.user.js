@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.63.01
+// @version      2.63.02
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -6107,6 +6107,8 @@
         'scudetto rifiutato: nessun segmento della strada è caricato — ingrandisci sulla strada e riprova',
       'cartouche refusé : {n} segment(s) de la rue verrouillé(s) au-dessus de ton niveau':
         'scudetto rifiutato: {n} segmento/i della strada bloccato/i sopra il tuo livello',
+      'cartouche refusé : {n} segment(s) de la rue non chargé(s) — zoome sur la voie puis réessaie':
+        'scudetto rifiutato: {n} segmento/i della strada non caricato/i — ingrandisci sulla strada e riprova',
       'cartouche : la rue n\'est pas encore chargée — réessaie':
         'scudetto: la strada non è ancora caricata — riprova',
       'cartouche : écriture refusée par WME':
@@ -6336,6 +6338,10 @@
       'numéro(s)': 'numero/i',
       '<b>{n}</b> segment(s) ignoré(s), verrouillé(s) au-dessus de ton niveau.':
         '<b>{n}</b> segmento/i ignorato/i, bloccato/i sopra il tuo livello.',
+      '<b>{n}</b> segment(s) non chargé(s) par WME : enregistre, puis relance l\'analyse pour les retrouver.':
+        '<b>{n}</b> segmento/i non caricato/i da WME: salva, poi rilancia l\'analisi per ritrovarli.',
+      'vue suivante, {n} segment(s) à charger…':
+        'vista successiva, {n} segmento/i da caricare…',
       '<b>{n}</b> point(s) d\'entrée repris du numéro sur le POI.':
         '<b>{n}</b> punto/i di ingresso ripreso/i dal numero sul luogo.',
       '<b>{n}</b> modification(s) en attente dans WME —':
@@ -7172,7 +7178,14 @@
     [/^corrigé en partie : (\d+) écart\(s\) restent à faire à la main$/,
       'corretto in parte: $1 difformità restano da fare a mano'],
     [/^série interrompue : (\d+) report\(s\) non traité\(s\)$/, 'serie interrotta: $1 segnalazione/i non trattata/e'],
+    // --- groupe étendu, vue par vue (2.63.02) ---
+    [/^(\d+) segment\(s\) non chargé\(s\) par WME, laissé\(s\) de côté : enregistre, puis relance l'analyse pour les retrouver$/,
+      '$1 segmento/i non caricato/i da WME, lasciato/i da parte: salva, poi rilancia l\'analisi per ritrovarli'],
+    [/^interrompu : (\d+) segment\(s\) non traité\(s\)$/, 'interrotto: $1 segmento/i non trattato/i'],
+    [/^(\d+) segment\(s\) laissé\(s\) de côté : ([^·]+)$/, (t, n, m) => { const x = msgCorrIt(m); return x ? n + ' segmento/i lasciato/i da parte: ' + x : null; }],
     // --- suffixes (récursifs) ---
+    [/^([\s\S]+) — arrêt sur cette erreur, (\d+) segment\(s\) non terminé\(s\)$/,
+      (t, a, n) => { const x = msgCorrIt(a); return x ? x + ' — fermato su questo errore, ' + n + ' segmento/i non completato/i' : null; }],
     [/^([\s\S]+) — rien n'a été écrit$/, (t, a) => {
       const x = msgCorrIt(a);
       return x ? x + ' — non è stato scritto nulla' : null;
@@ -7212,7 +7225,10 @@
     // En dernier recours : une erreur BRUTE de WME (catch de la correction) suivie du rappel des
     // écritures déjà posées. L'erreur reste telle quelle, le rappel est traduit.
     const r = s.match(RE_ECRITS);
-    return r ? r[1] + ecritsIt(r[2]) : null;
+    // « ; » : plusieurs échecs collés, l'appelant les séparera.
+    if (!r || r[1].includes(' ; ')) return null;
+    return r[1].replace(/ — arrêt sur cette erreur, (\d+) segment\(s\) non terminé\(s\)$/,
+      ' — fermato su questo errore, $1 segmento/i non completato/i') + ecritsIt(r[2]);
   }
   /** Un échec entier : « Rue des Écoles — <motif> ». Le libellé peut lui-même contenir « — ». */
   function echecCorrIt(e) {
@@ -7242,6 +7258,7 @@
   /** Le sous-titre de la barre de progression d'une correction. */
   const SOUS_CORR_IT = {
     'chargement du segment…': 'caricamento del segmento…',
+    'une correction est déjà en cours': 'una correzione è già in corso',
     'interruption en cours…': 'interruzione in corso…'
   };
 
@@ -12929,10 +12946,12 @@
     if (ids == null) return tr('cartouche refusé : les segments de la rue ne peuvent pas être lus');
     if (!ids.length) return tr('cartouche refusé : aucun segment de la rue n\'est chargé — zoome sur la voie puis réessaie');
     const hors = [];
+    let illisibles = 0;      // 2.63.02 : « pas charge » n'est pas « verrouille » — refus aussi, mais sous son vrai nom.
     for (const id of ids) {
       try { if (!(await sdk.DataModel.Segments.hasPermissions({ segmentId: id }))) hors.push(id); }
-      catch (e) { hors.push(id); }
+      catch (e) { illisibles++; }
     }
+    if (!hors.length && illisibles) return trf('cartouche refusé : {n} segment(s) de la rue non chargé(s) — zoome sur la voie puis réessaie', { n: illisibles });
     return hors.length
       ? trf('cartouche refusé : {n} segment(s) de la rue verrouillé(s) au-dessus de ton niveau', { n: hors.length })
       : null;
@@ -13639,31 +13658,120 @@
       }
       if (p) p.sous(f.libelle || '');
     }
-    if (!ids.length) {
+    // ⚠️⚠️ 2.63.02 : UN SEGMENT NON CHARGE N'EST PAS VERROUILLE. Un groupe etendu ne tient pas dans une vue ou WME
+    // charge les petites rues : les absents etaient comptes « verrouilles » et laisses de cote (112 segments de
+    // niveau 1 a Saint-Laurent-des-Arbres, 30/12/2026). Ils se traitent maintenant vue par vue, plus bas. Un
+    // cartouche seul se pose sur la RUE : aucun parcours a faire.
+    const parSegment = plan.some(op => op.type === 'principal' || op.type === 'alt');
+    let bloques = tous.length - ids.length - absents.length;
+    let restants = parSegment ? absents : [];
+    let nonCharges = 0, faits = 0;
+    if (!ids.length && !restants.length) {
       return { ok: false, motif: absents.length
         ? 'segment(s) non chargé(s) par WME malgré le cadrage — réessaie'
         : 'segment(s) verrouillé(s) au-dessus de ton niveau' };
     }
-    const bloques = tous.length - ids.length;
+    /**
+     * Va voir le premier segment restant, a un zoom ou WME charge toutes les rues. Rend les segments modifiables
+     * arrives avec lui, et les retire de `restants`. S'il ne vient pas, il est compte « non charge » : chaque tour
+     * retire au moins un segment, le parcours finit toujours.
+     */
+    const vueSuivante = async () => {
+      const cible = restants[0];
+      const pts = sommetsDe((f.geoms || [f.geom])[tous.indexOf(cible)]);
+      let abs = restants, ok = [];
+      if (pts.length) {
+        if (progEnCours) progEnCours.sous(trf('vue suivante, {n} segment(s) à charger…', { n: restants.length }));
+        const m = pts[Math.floor(pts.length / 2)];
+        await centrerSurZoneVisible({ lon: m[0], lat: m[1] }, ZOOM_VUE_PAR_VUE, 'groupe étendu, vue par vue');
+        for (let essai = 0; essai < 8 && abs.includes(cible); essai++) {
+          await new Promise(r => setTimeout(r, 500));
+          if (progEnCours) progEnCours.verifier();
+          abs = [];
+          ok = await segmentsEditables(restants, abs);
+        }
+      }
+      bloques += restants.length - ok.length - abs.length;
+      if (abs.includes(cible)) nonCharges++;
+      restants = abs.filter(id => id !== cible);
+      return ok;
+    };
+    /**
+     * `preparerEcriture`, sans croire trop vite une commune absente. WME ne connait que les communes des rues
+     * CHARGEES : zoome de pres sur une voie isolee, la commune manque alors qu'elle existe (mesure le 31/12/2026 a
+     * Saint-Geniès-de-Comolas : absente a 17, presente a 16, memes segments). On elargit avant de conclure.
+     */
+    const preparerVue = async (plan, ids) => {
+      let prep = await preparerEcriture(plan, ids);
+      if (!prep.villeAbsente) return prep;
+      const absente = prep;                    // le motif a rendre si rien n'y fait, quoi qu'il arrive en elargissant
+      const zoom = await zoomActuel();
+      if (zoom == null || zoom <= 15) return absente;
+      const pts = sommetsDe((f.geoms || [f.geom])[tous.indexOf(ids[0])]);
+      if (!pts.length) return prep;
+      const m = pts[Math.floor(pts.length / 2)];
+      for (const z of [16, 15]) {
+        if (zoom <= z) continue;
+        await centrerSurZoneVisible({ lon: m[0], lat: m[1] }, z, 'commune non chargée, vue élargie');
+        for (let essai = 0; essai < 4; essai++) {
+          await new Promise(r => setTimeout(r, 500));
+          if (progEnCours) progEnCours.verifier();
+          prep = await preparerEcriture(plan, ids);
+          if (!prep.motif) return prep;
+        }
+      }
+      return absente;
+    };
+    const zoomActuel = async () => { try { return await sdk.Map.getZoomLevel(); } catch (e) { return null; } };
+    const rienACorriger = () => ({ ok: false, motif: nonCharges
+      ? 'segment(s) non chargé(s) par WME malgré le cadrage — réessaie'
+      : 'segment(s) verrouillé(s) au-dessus de ton niveau' });
+    while (!ids.length && restants.length) ids = await vueSuivante();
+    if (!ids.length) return rienACorriger();
     // ⚠️⚠️ AUDIT DU 25/09/2026 (A5, C1, A8, A10) : TOUT CE QUI PEUT ECHOUER SE VERIFIE AVANT LA
     // PREMIERE ECRITURE. Avant, le principal s'ecrivait d'abord ; si l'alternatif echouait
     // ensuite (« commune absente »), le bilan disait « Échec » alors qu'une ecriture attendait
     // l'enregistrement. Et le principal, ecrit en clair, ne verifiait meme pas que sa ville
     // existe — la doctrine « on ne cree jamais de commune » ne tenait que pour l'alternatif.
-    const preparation = await preparerEcriture(plan, ids);
+    const zAvant = await zoomActuel();
+    let preparation = await preparerVue(plan, ids);
+    // Une vue sans la commune ne prouve rien : trop large (a 14, WME n'a charge ni les petites rues ni leurs
+    // communes), ou isolee. On passe aux vues suivantes avant de dire la commune absente (relecture du 31/12/2026).
+    if (preparation.villeAbsente && parSegment) {
+      let vuLe = false;
+      if (zAvant != null && zAvant <= 15) { restants = ids.concat(restants); ids = []; }
+      else { vuLe = true; if (restants.length) { nonCharges += ids.length; ids = []; } }
+      while (!ids.length && restants.length) {
+        ids = await vueSuivante();
+        if (!ids.length) continue;
+        vuLe = true;
+        preparation = await preparerVue(plan, ids);
+        if (preparation.villeAbsente && restants.length) { nonCharges += ids.length; ids = []; }
+      }
+      if (!vuLe) return rienACorriger();
+    }
     if (preparation.motif) return { ok: false, motif: preparation.motif + ' — rien n\'a été écrit' };
-    const { adresses, nomsAvant } = preparation;
     if (!await rappelAccepte()) return { ok: false, annule: true, motif: '' };
     const avertissements = [];
     let ecrits = 0;
     // Quota (2.52.00) : une entree par OBJET modifie ou cree. Un segment renomme ET complete d'un
     // alternatif dans la meme correction reste UN objet modifie.
     const parSeg = new Map(), autres = [];
+    // Un ecusson refuse dans une vue l'est pour TOUT le parcours : le segment verrouille qui l'interdit n'est
+    // peut-etre plus charge dans la vue suivante.
+    const refusCartouche = new Set();
     const editionSeg = id => {
       if (!parSeg.has(id)) parSeg.set(id, { o: 's', id, x: { seg: id, alts: [] } });
       return parSeg.get(id).x;
     };
-    try {
+    /** Le quota se reserve APRES CHAQUE VUE : un parcours dure, et la page peut etre rechargee en route. */
+    const reserverVue = () => {
+      reserverEditions([...parSeg.values()].concat(autres));
+      parSeg.clear();
+      autres.length = 0;
+    };
+    /** Ecrit le plan sur les segments d'UNE vue, deja verifies par `preparerEcriture`. */
+    const ecrireVue = async (plan, ids, { adresses, nomsAvant }) => {
       for (const op of plan) {
         if (op.type === 'cartouchePrincipal') {
           // Cartouche pose sur la Street principale (voie entiere). Ecriture par
@@ -13710,14 +13818,16 @@
           //    ils avaient deja perdu le principal « D26 » qui portait l'ecusson, remplace par le
           //    nom de rue une op plus tot — et le numero arrivait en alternatif tout nu.
           if (!(await cartoucheDeStreet(rue.id))) {
-            const src = cartoucheAReprendre(op.nom, nomsAvant);
+            const src = refusCartouche.has(String(rue.id)) ? null : cartoucheAReprendre(op.nom, nomsAvant);
             // ⚠️ 2.52.00 (audit doctrine, axe 4) : la rue de l'alternatif est PARTAGEE elle aussi ;
             //    un segment qui la porte hors des droits de l'editeur ⇒ l'ecusson n'est pas reporte.
             const horsDroits = src ? await rueHorsDroits(rue.id) : null;
             const ec = (src && !horsDroits) ? await ecrireCartouche(rue.id, src.signText, src.signType) : null;
             if (src && horsDroits) {
+              refusCartouche.add(String(rue.id));
               avertissements.push(trf('cartouche de « {nom} » non reporté ({motif}) : pose-le à la main', { nom: op.nom, motif: horsDroits }));
             } else if (src && !ec.ok) {
+              refusCartouche.add(String(rue.id));
               avertissements.push('cartouche de « ' + op.nom + ' » non reporté : pose-le à la main');
             } else if (src) {
               autres.push({ o: 'c', id: rue.id, x: { rue: rue.id, sign: src.signText } });
@@ -13725,15 +13835,49 @@
           }
         }
       }
-      return { ok: true, nb: ids.length, ops: plan.length, bloques,
+      faits += ids.length;
+      reserverVue();
+    };
+    const enParcours = restants.length > 0;
+    try {
+      await ecrireVue(plan, ids, preparation);
+      // Les vues suivantes : chacune est verifiee AVANT sa premiere ecriture, comme la premiere. Le cartouche du
+      // principal vit sur la rue : il ne se pose qu'une fois.
+      const suite = plan.filter(op => op.type !== 'cartouchePrincipal');
+      while (restants.length) {
+        let lot = [], prep = null;
+        try {
+          lot = await vueSuivante();
+          if (lot.length) prep = await preparerVue(suite, lot);
+        } catch (e) {
+          // « Annuler » entre deux vues : ce qui est ecrit reste, le reste est annonce.
+          if (!(e && e.annulation)) throw e;
+          avertissements.push('interrompu : ' + (restants.length + lot.length) + ' segment(s) non traité(s)');
+          restants = [];
+          break;
+        }
+        if (!lot.length) continue;
+        // La premiere vue a prouve que la commune existe : ici, elle n'est que pas chargee.
+        if (prep.villeAbsente) { nonCharges += lot.length; continue; }
+        if (prep.motif) { avertissements.push(lot.length + ' segment(s) laissé(s) de côté : ' + prep.motif); continue; }
+        await ecrireVue(suite, lot, prep);
+      }
+      if (enParcours) await cadrerSur(f, true);      // la carte revient sur le report entier
+      if (nonCharges) {
+        avertissements.push(nonCharges + ' segment(s) non chargé(s) par WME, laissé(s) de côté : enregistre, puis relance l\'analyse pour les retrouver');
+      }
+      return { ok: true, nb: faits, ops: plan.length, bloques, nonCharges,
                partiel: avertissements.length > 0, avertissement: avertissements.join(' · ') };
     } catch (e) {
       log('correction impossible', e);
-      return { ok: false, motif: (e.message || String(e)) + (ecrits
+      const reste = tous.length - faits - bloques;
+      return { ok: false, motif: (e.message || String(e)) + (enParcours && reste > 0
+        ? ' — arrêt sur cette erreur, ' + reste + ' segment(s) non terminé(s)' : '') + (ecrits
         ? ' — ⚠️ ' + ecrits + ' écriture(s) déjà posée(s) : Ctrl+Z pour les annuler avant d\'enregistrer'
         : '') };
     } finally {
       // Ce qui est ecrit est en attente dans WME : reserve, meme si la suite a echoue.
+      // (Vide si la derniere vue s'est bien terminee : `reserverVue` l'a deja fait.)
       reserverEditions([...parSeg.values()].concat(autres));
     }
   }
@@ -13799,7 +13943,7 @@
       if (op.ville) {
         let c = null;
         try { c = await sdk.DataModel.Cities.getCity({ cityName: op.ville }); } catch (e) { c = null; }
-        if (!c) return { motif: motifVilleAbsente(op.ville) };
+        if (!c) return { motif: motifVilleAbsente(op.ville), villeAbsente: true };
       } else if (op.type === 'alt' && !(await villeVide())) {
         return { motif: 'ville vide introuvable dans la zone chargée : zoome puis réessaie' };
       }
@@ -17553,6 +17697,17 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
    * pas : le compteur rappelle combien de modifications attendent dans WME,
    * c'est l'editeur qui relit et enregistre.
    */
+  let correctionEnCours = false;
+  /** Une seule correction a la fois : deux parcours se disputeraient la carte et le quota (relecture du 31/12/2026). */
+  async function lancerCorrection(liste, noeuds) {
+    if (correctionEnCours) {
+      if (progEnCours) progEnCours.sous(tr('une correction est déjà en cours'));
+      return;
+    }
+    correctionEnCours = true;
+    try { await corriger(liste, noeuds); } finally { correctionEnCours = false; }
+  }
+
   async function corriger(liste, noeuds) {
     // ⚠️⚠️ 2.52.00 (arbitrage de l'auteur du 11/10/2026) : une adresse (conversion numero → RPP,
     // adresse d'un POI) se corrige UNE PAR UNE. Une serie qui en contiendrait est refusee entiere,
@@ -17561,7 +17716,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
       log('série refusée : elle contient des adresses, qui se corrigent une par une');
       return;
     }
-    let ok = 0, segments = 0, bloques = 0, reprises = 0;
+    let ok = 0, segments = 0, bloques = 0, nonCharges = 0, reprises = 0;
     crees = [];                 // on ne selectionne que les POI de CETTE serie
     // Une conversion d'adresses compte des NUMEROS, pas des segments.
     const unite = liste.every(f => f.adresse) ? 'numéro' : 'segment';
@@ -17574,7 +17729,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     const critiques = [];
     // Une conversion HN→POI cadre la carte et attend le chargement des numeros :
     // compter ~1 a 2 s par numero. Sur un groupe, l'editeur attend pour de bon.
-    const prog = progression(ui.prog, { annulable: liste.length > 1, titre: 'Correction en cours…' });
+    const prog = progression(ui.prog, { annulable: liste.length > 1 || ((liste[0] && liste[0].segIds) || []).length > 1, titre: 'Correction en cours…' });
     let interrompu = false, traites = 0;
     try {
       prog.etape('Correction', liste.length);
@@ -17589,7 +17744,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
           for (const m of res.critiques) critiques.push(f.libelle + ' — ' + m);
         }
         if (res.ok) {
-          ok++; segments += res.nb; bloques += (res.bloques || 0);
+          ok++; segments += res.nb; bloques += (res.bloques || 0); nonCharges += (res.nonCharges || 0);
           reprises += (res.reprises || 0);
           // Une conversion partielle laisse du travail : on ne barre pas la ligne.
           if (res.partiel) echecs.push(f.libelle + ' — ' + res.avertissement);
@@ -17623,7 +17778,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     prog.fin();
     redrawEcarts(null);
     majBoutonsGroupes();      // une serie corrigee vide souvent tout un groupe
-    await majBandeauCorrection(ok, segments, echecs, bloques, unite, interrompu, critiques, reprises);
+    await majBandeauCorrection(ok, segments, echecs, bloques, unite, interrompu, critiques, reprises, nonCharges);
     // Demande de l'auteur : apres une conversion, c'est le POI qui doit etre
     // selectionne, pas le segment d'origine — on enchaine en general sur son
     // point d'entree.
@@ -17633,7 +17788,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     }
   }
 
-  async function majBandeauCorrection(ok, segments, echecs, bloques, unite, interrompu, critiques, reprises) {
+  async function majBandeauCorrection(ok, segments, echecs, bloques, unite, interrompu, critiques, reprises, nonCharges) {
     if (!ui.bandeauFix) return;
     const enAttente = await nbModifsEnAttente();
     const crit = critiques || [];
@@ -17652,6 +17807,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
         ${trf('<b>{ok}</b> correction(s) appliquée(s) sur <b>{n}</b> {unites}.',
               { ok, n: segments, unites: tr(unite === 'numéro' ? 'numéro(s)' : 'segment(s)') })}
         ${bloques ? trf('<b>{n}</b> segment(s) ignoré(s), verrouillé(s) au-dessus de ton niveau.', { n: bloques }) + ' ' : ''}
+        ${nonCharges ? trf('<b>{n}</b> segment(s) non chargé(s) par WME : enregistre, puis relance l\'analyse pour les retrouver.', { n: nonCharges }) + ' ' : ''}
         ${reprises ? trf('<b>{n}</b> point(s) d\'entrée repris du numéro sur le POI.', { n: reprises }) + ' ' : ''}
         ${enAttente != null ? trf('<b>{n}</b> modification(s) en attente dans WME —', { n: enAttente }) + ' ' : ''}
         ${tr('<b>rien n\'est enregistré</b> : relis, puis clique sur Enregistrer dans WME.')}
@@ -18264,6 +18420,8 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
    */
   const ZOOM_CHARGEMENT = 14;
   const ZOOM_PLANCHER = 12;
+  // 2.63.02 : a 14, WME ne charge pas encore les petites rues ; a 17, elles y sont toutes.
+  const ZOOM_VUE_PAR_VUE = 17;
 
   /**
    * Zoom adapte a l'emprise a montrer, plutot qu'une valeur fixe : un tronçon
@@ -18696,7 +18854,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
         // Doctrine France § 3.3 (2.53.00) : avant d'appliquer un lot, MONTRER la liste de ce qui va être
         // écrit, objet par objet — un décompte ne suffit pas. Jusqu'à la 2.52.01 : un confirm chiffré.
         confirmerGroupe(aFaire, { nbSeg, douteux, q, prevu }).then(ok => {
-          if (ok) corriger(aFaire, aFaire.map(x => corps.querySelector('.agn-item[data-idx="' + findings.indexOf(x) + '"]')));
+          if (ok) lancerCorrection(aFaire, aFaire.map(x => corps.querySelector('.agn-item[data-idx="' + findings.indexOf(x) + '"]')));
         });
       };
       grp.querySelector('.agn-ok-grp').onclick = e => {
@@ -18750,7 +18908,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
           e.stopPropagation();
           fix.disabled = true;
           fix.dataset.agnOccupe = '1';
-          try { await corriger([f], [node]); }
+          try { await lancerCorrection([f], [node]); }
           finally { delete fix.dataset.agnOccupe; fix.disabled = false; majQuotaAffiche(); }
         };
         corps.appendChild(node);
