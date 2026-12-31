@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.63.03
+// @version      2.64.00
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -41,13 +41,17 @@
  *   - le cartouche d'une rue — refusé si un seul segment de la rue dépasse le rang de l'éditeur ;
  *   - le nom de rue et la ville de l'adresse d'un POI existant (jamais son numéro) ;
  *   - le retrait d'UN nom alternatif : celui que la correction vient de passer en principal
- *     (2.63.00). Aucun autre alternatif n'est retiré.
+ *     (2.63.00). Aucun autre alternatif n'est retiré ;
+ *   - la ville d'un « D12 / Commune » en alternatif, quand le segment reçoit déjà une correction
+ *     de nom : l'alternatif devient « D12 » sans ville, à la même place (2.64.00, France).
  * Le ⚡ de groupe n'applique que les noms et cartouches (ni adresse, ni POI, ni report douteux),
  * et jamais une proposition du dictionnaire PUBLIC, qui reste en lecture seule.
  * 2.63.00 — LA COMMUNE PARTOUT (France, vote des CM clos le 23/12/2026) : tout segment porte sa
  * commune, sans distinction d'agglomération (`REF.communePartout`). L'Italie garde dentro / fuori.
  * La conversion d'un numéro hors agglomération en POI résidentiel n'est plus proposée : son code
  * reste (type `hn2poi`), aucun contrôle ne l'appelle.
+ * 2.64.00 — CONTRÔLE DES IGA (France, règle : wiki 375602) : lecture seule, par le SDK, sur les seuls
+ * virages chargés dans la vue. Quatre signalements, aucun ⚡.
  * PLAFOND : 500 éditions scriptées par heure glissante et par éditeur (objet modifié ou créé),
  * comptées à l'enregistrement, affichées, non réglables (150 jusqu'à la 2.54.02 ; décision de
  * l'auteur du 01/11/2026).
@@ -4904,6 +4908,15 @@
     const tolere = (exp.tolere || []).filter(t => cur.includes(key(t)));
     const admis = a => cur.includes(key(a)) || tolere.some(t => t.name === a.name);
     for (const a of exp.alts) if (!admis(a)) ecarts.push({ champ: 'alt manquant', avant: '—', apres: fmt(a) });
+    // 2.64.00 (Mike_2985, 31/12/2026) : « D12 / Commune » reste tolere SEUL ; mais quand on corrige deja ce segment, sa
+    // ville part dans la meme correction. Jamais signale pour lui-meme : il y en a partout.
+    if (REF.communePartout && ecarts.length) {
+      for (const a of nam.alts) {
+        if (!a.cityName || !tolere.some(t => key(t) === key(a))) continue;
+        const vise = exp.alts.find(x => !x.cityName && x.name === a.name);
+        if (vise) ecarts.push({ champ: 'ville en alternatif', avant: fmt(a), apres: fmt(vise), retrait: { nom: a.name, ville: a.cityName } });
+      }
+    }
     // Un nom alternatif surnumeraire est souvent LEGITIME (nom d'usage, ancien
     // nom, voie a deux villes). On ne le signale que sur demande explicite —
     // sauf regle stricte (autoroute), ou une ville en alternatif est une faute.
@@ -5031,6 +5044,86 @@
         '<b>Mai la città</b>, né in principale né in alternativo, per ogni segmento di tipo « Autostrada, superstrada ».<br> A cavallo di un confine comunale, <b>non si taglia</b>: le due metà sarebbero identiche. Il bilancio li conta a parte (<span class="agn-aide-ex">n autostrada/e senza taglio</span>), e <b>il loro nome resta verificato</b>.',
       'Sans nom, avec la commune.':
         'Senza nome, con il comune.',
+      '🔊 Contrôler les IGA de la vue':
+        '🔊 Controlla le IGA della vista',
+      'Contrôle les instructions de guidage (IGA) des virages chargés à l\'écran. Ne porte que sur la vue, pas sur la commune entière. Ne modifie rien.':
+        'Controlla le istruzioni di guida (IGA) delle svolte caricate sullo schermo. Vale solo per la vista, non per tutto il comune. Non modifica nulla.',
+      'Zoome sur la zone à contrôler : aucun segment d\'un pays pris en charge n\'est chargé.':
+        'Ingrandisci la zona da controllare: nessun segmento di un paese supportato è caricato.',
+      'Le cartouche {num} n\'est ni dans le nom principal ni dans les alternatifs de la rue où l\'on entre.':
+        'Lo scudo {num} non è né nel nome principale né negli alternativi della via in cui si entra.',
+      '{num} est dans « En direction de » : une autoroute se met en cartouche.':
+        '{num} è in « En direction de »: un\'autostrada va messa come scudo.',
+      'La voix annonce {num}, alors que l\'écran affiche {attendu}.':
+        'La voce annuncia {num}, mentre lo schermo mostra {attendu}.',
+      'L\'IGA n\'annonce ni {num} ni « {attendu} ».':
+        'L\'IGA non annuncia né {num} né « {attendu} ».',
+      'Instructions visuelles':
+        'Istruzioni visive',
+      'En direction de':
+        'In direzione di',
+      'Panneau de sortie':
+        'Cartello di uscita',
+      'Voix':
+        'Voce',
+      'Aucun segment chargé dans la vue : rapproche la carte, puis reclique.':
+        'Nessun segmento caricato nella vista: ingrandisci la mappa, poi riclicca.',
+      'WME n\'a laissé lire aucun virage de la vue : rien n\'a été contrôlé.':
+        'WME non ha lasciato leggere nessuna svolta della vista: nulla è stato controllato.',
+      'WME n\'a pas chargé les virages à ce zoom : rien n\'a été contrôlé. Zoome à 16 ou plus, attends la fin du chargement, puis reclique.':
+        'WME non ha caricato le svolte a questo zoom: non è stato controllato nulla. Ingrandisci a 16 o più, attendi la fine del caricamento, poi riclicca.',
+      'Aucune IGA sur les {n} virage(s) lus dans la vue.':
+        'Nessuna IGA sulle {n} svolta/e lette nella vista.',
+      '<b>{n}</b> IGA lue(s) dans la vue, <b>{e}</b> à vérifier.':
+        '<b>{n}</b> IGA lette nella vista, <b>{e}</b> da verificare.',
+      '<b>{n}</b> IGA lue(s), <b>{e}</b> à vérifier, mais WME n\'a pas chargé tous les virages : zoome à 16 ou plus, puis reclique.':
+        '<b>{n}</b> IGA lette, <b>{e}</b> da verificare, ma WME non ha caricato tutte le svolte: ingrandisci a 16 o più, poi riclicca.',
+      'Segments de ce virage non chargés : attends la carte, puis reclique.':
+        'Segmenti di questa svolta non caricati: attendi la mappa, poi riclicca.',
+      'ville de « {nom} » non retirée en alternatif sur {n} segment(s) : retire-la à la main':
+        'città di « {nom} » non tolta dall\'alternativo su {n} segmento/i: toglila a mano',
+      '{n} non contrôlée(s) : segment voisin non chargé, chemin ou boîte de jonction.':
+        '{n} non controllate: segmento vicino non caricato, percorso o junction box.',
+      '{n} segment(s) illisible(s) : zoome à 17, puis reclique.':
+        '{n} segmento/i illeggibile/i: porta lo zoom a 17, poi riclicca.',
+      '⚠️ Seule la vue chargée est contrôlée, pas la commune entière.':
+        '⚠️ È controllata solo la vista caricata, non tutto il comune.',
+      'Déplace la carte et reclique, secteur par secteur. Rien n\'est modifié : compare avec le panneau avant de corriger.':
+        'Sposta la mappa e riclicca, settore per settore. Nulla viene modificato: confronta con il cartello prima di correggere.',
+      'Sélectionne les deux segments de ce virage dans WME':
+        'Seleziona in WME i due segmenti di questa svolta',
+      'voie sans nom':
+        'via senza nome',
+      'Lecture des IGA de la vue…':
+        'Lettura delle IGA della vista…',
+      'Lecture des IGA de la vue… {n} segments':
+        'Lettura delle IGA della vista… {n} segmenti',
+      'Contrôle des IGA impossible.':
+        'Controllo delle IGA impossibile.',
+      '🔊 Contrôle des IGA (instructions de guidage)':
+        '🔊 Controllo delle IGA (istruzioni di guida)',
+      'Le bouton <b>🔊 Contrôler les IGA de la vue</b> lit les instructions de guidage des virages affichés et signale quatre cas. <b>Il ne modifie rien.</b>':
+        'Il pulsante <b>🔊 Controlla le IGA della vista</b> legge le istruzioni di guida delle svolte visualizzate e segnala quattro casi. <b>Non modifica nulla.</b>',
+      '<b>Cartouche absent de la rue</b>':
+        '<b>Scudo assente dalla via</b>',
+      'L\'IGA affiche un numéro que la rue où l\'on entre ne porte ni en principal ni en alternatif. Bretelles, giratoires et rues sans nom ne sont pas jugés.':
+        'L\'IGA mostra un numero che la via in cui si entra non porta né nel principale né negli alternativi. Rampe, rotatorie e vie senza nome non sono giudicate.',
+      '<b>Autoroute en direction</b>':
+        '<b>Autostrada in direzione</b>',
+      'Une autoroute est dans « En direction de » : elle se met en cartouche.':
+        'Un\'autostrada è in « En direction de »: va messa come scudo.',
+      '<b>Voix différente</b>':
+        '<b>Voce diversa</b>',
+      'La voix annonce un autre numéro que celui qui s\'affiche.':
+        'La voce annuncia un numero diverso da quello mostrato.',
+      '<b>Rue non annoncée</b>':
+        '<b>Via non annunciata</b>',
+      'On entre sur une rue qui porte une Dxxx en alternatif, et l\'IGA n\'annonce ni ce numéro ni le nom de la rue.':
+        'Si entra in una via che porta una Dxxx come alternativo, e l\'IGA non annuncia né quel numero né il nome della via.',
+      'Le cartouche seul et le cartouche avec le nom de rue sont <b>tous deux admis</b> : une IGA conforme ne se réécrit pas. Règle complète : <a href="https://www.waze.com/discuss/t/guidage-bonnes-pratiques-iga/375602" target="_blank" rel="noopener">Bonnes pratiques IGA</a>.':
+        'Lo scudo da solo e lo scudo con il nome della via sono <b>entrambi ammessi</b>: un\'IGA conforme non si riscrive. Regola completa: <a href="https://www.waze.com/discuss/t/guidage-bonnes-pratiques-iga/375602" target="_blank" rel="noopener">Bonnes pratiques IGA</a>.',
+      '⚠️ <b>Seule la vue chargée est contrôlée, jamais la commune entière</b> : WME ne donne les IGA que pour les segments affichés. Zoome à 17, puis déplace la carte et reclique, secteur par secteur. Le panneau sur place a toujours raison : compare avant de corriger.':
+        '⚠️ <b>È controllata solo la vista caricata, mai tutto il comune</b>: WME fornisce le IGA solo per i segmenti visualizzati. Porta lo zoom a 17, poi sposta la mappa e riclicca, settore per settore. Il cartello sul posto ha sempre ragione: confronta prima di correggere.',
       '🏘 Sélection rapide : avec ou sans commune':
         '🏘 Selezione rapida: con o senza comune',
       '<b>🏘 Avec commune</b>':
@@ -5047,8 +5140,8 @@
         'I segmenti il cui nome principale non porta <b>alcuna</b> città: quelli che seguono ancora la vecchia regola, e le vie che non ne portano mai (autostrade, rampe, ferrovie).',
       '<b>Nommage : la commune partout</b>':
         '<b>Denominazione: il comune ovunque</b>',
-      'Le cœur : tout segment porte sa commune, avec le nom de voie en principal et le numéro de route en alternatif. Les autoroutes et voies express n\'en portent pas.<br>Un segment <b>sans commune en principal</b> suit le plus souvent l\'ancienne règle hors agglomération : il a son propre groupe, à reprendre au fil de tes éditions. Un alternatif <span class="agn-aide-ex">D12 / Commune</span> déjà en place est accepté.<br>Les parkings et les voies privées ne sont regardés que si tu coches « Inclure parkings et voies privées ».':
-        'Il cuore: ogni segmento porta il suo comune, con il nome della via in principale e il numero di strada in alternativo. Autostrade e superstrade non ne portano.<br>Un segmento <b>senza comune in principale</b> segue per lo più la vecchia regola fuori dal centro abitato: ha il suo gruppo, da riprendere man mano che modifichi. Un alternativo <span class="agn-aide-ex">D12 / Commune</span> già presente è accettato.<br>Parcheggi e strade private si guardano solo se spunti « Includi parcheggi e strade private ».',
+      'Le cœur : tout segment porte sa commune, avec le nom de voie en principal et le numéro de route en alternatif. Les autoroutes et voies express n\'en portent pas.<br>Un segment <b>sans commune en principal</b> suit le plus souvent l\'ancienne règle hors agglomération : il a son propre groupe, à reprendre au fil de tes éditions. Un alternatif <span class="agn-aide-ex">D12 / Commune</span> déjà en place est accepté ; sa ville part avec la prochaine correction de nom du segment.<br>Les parkings et les voies privées ne sont regardés que si tu coches « Inclure parkings et voies privées ».':
+        'Il cuore: ogni segmento porta il suo comune, con il nome della via in principale e il numero di strada in alternativo. Autostrade e superstrade non ne portano.<br>Un segmento <b>senza comune in principale</b> segue per lo più la vecchia regola fuori dal centro abitato: ha il suo gruppo, da riprendere man mano che modifichi. Un alternativo <span class="agn-aide-ex">D12 / Commune</span> già presente è accettato; la sua città va via con la prossima correzione di nome del segmento.<br>Parcheggi e strade private si guardano solo se spunti « Includi parcheggi e strade private ».',
       'Un numéro de route (Dxxx, Nxxx, Cxxx) doit porter son écusson. Si <b>tous</b> les segments d\'une voie nommée sont sur la même Dxxx, le cartouche va aussi sur son nom principal ; un seul segment hors de la Dxxx, et on ne le pose pas.':
         'Un numero di strada (Dxxx, Nxxx, Cxxx) deve portare il suo scudetto. Se <b>tutti</b> i segmenti di una via con nome sono sulla stessa Dxxx, lo scudetto va anche sul nome principale; basta un segmento fuori dalla Dxxx, e non si mette.',
       '« D980 - Route de… » est <b>interdit</b> : le numéro va en alternatif, jamais collé au nom.':
@@ -5184,10 +5277,10 @@
         '🌍 I paesi supportati',
       '🎬 <b><a href="https://drive.google.com/file/d/1f1zLZQvBatKcZv9dQ6dCtRN-VDXAiq6_/view" target="_blank" rel="noopener">Voir en vidéo : la zone bâtie, et les villages rattachés</a></b> — 1 minute, sur l\'exemple de Gruissan. C\'est le point sur lequel on se trompe le plus souvent.':
         '🎬 <b><a href="https://drive.google.com/file/d/1f1zLZQvBatKcZv9dQ6dCtRN-VDXAiq6_/view" target="_blank" rel="noopener">Guarda il video: il centro abitato e le frazioni</a></b> — 1 minuto, sull\'esempio di Gruissan (Francia). È il punto su cui ci si sbaglia più spesso.',
-      '<b>Charge les contours</b> de ton département : bouton <b>☰</b> puis <b>Contours communaux</b> → <b>Télécharger (geo.api.gouv.fr)</b>. Une fois pour toutes.':
-        '<b>Carica i confini</b> del tuo dipartimento: pulsante <b>☰</b> poi <b>Confini comunali</b> → <b>Scarica (geo.api.gouv.fr)</b>. Una volta per tutte.',
-      '<b>Charge les contours</b> de ta province : bouton <b>☰</b> puis <b>Contours communaux</b> → <b>Télécharger (openpolis / ISTAT)</b>. Une fois pour toutes.':
-        '<b>Carica i confini</b> della tua provincia: pulsante <b>☰</b> poi <b>Confini comunali</b> → <b>Scarica (openpolis / ISTAT)</b>. Una volta per tutte.',
+      '<b>Charge les contours</b> de ton département : panneau <b>Scripts</b> de WME, onglet <b>Données</b>, <b>Contours communaux</b> → <b>Télécharger (geo.api.gouv.fr)</b>. Une fois pour toutes.':
+        '<b>Carica i confini</b> del tuo dipartimento: pannello <b>Script</b> di WME, scheda <b>Dati</b>, <b>Confini comunali</b> → <b>Scarica (geo.api.gouv.fr)</b>. Una volta per tutte.',
+      '<b>Charge les contours</b> de ta province : panneau <b>Scripts</b> de WME, onglet <b>Données</b>, <b>Contours communaux</b> → <b>Télécharger (openpolis / ISTAT)</b>. Une fois pour toutes.':
+        '<b>Carica i confini</b> della tua provincia: pannello <b>Script</b> di WME, scheda <b>Dati</b>, <b>Confini comunali</b> → <b>Scarica (openpolis / ISTAT)</b>. Una volta per tutte.',
       '<b>Choisis la commune</b> dans la liste. Celles qui sont sous tes yeux remontent en tête (<b>📍 Sous les yeux</b>).':
         '<b>Scegli il comune</b> nell\'elenco. Quelli sotto i tuoi occhi salgono in cima (<b>📍 Sotto gli occhi</b>).',
       '<b>Délimite la zone bâtie</b> avec <b>＋ Tracer l\'agglomération</b>, à la main : ce qui se trouve entre les panneaux d\'entrée et de sortie, <b>pas</b> la limite de commune.':
@@ -5380,8 +5473,8 @@
       //    son propre balisage (voir `traduireDOM`).
       // ⚠️ Ces blocs couvrent les DEUX referentiels : un editeur italien qui
       //    aide en France lit l'aide FRANCAISE en italien.
-      'Tout se décoche, dans <b>☰ → Contrôles</b>. Un contrôle décoché ne signale rien et le bilan le rappelle.':
-        'Tutto si può deselezionare, in <b>☰ → Controlli</b>. Un controllo deselezionato non segnala nulla, e il bilancio lo ricorda.',
+      'Tout se décoche, dans <b>Scripts → Analyse → Contrôles</b>. Un contrôle décoché ne signale rien et le bilan le rappelle.':
+        'Tutto si può deselezionare, in <b>Script → Analisi → Controlli</b>. Un controllo deselezionato non segnala nulla, e il bilancio lo ricorda.',
       '<b>Nommage agglo / hors agglo</b>':
         '<b>Denominazione dentro / fuori il centro abitato</b>',
       'Le cœur : en agglomération une voie porte la ville, hors agglomération elle ne la porte pas — et le numéro de route passe au principal.<br>⚠️ <b>Y compris sur les parkings et les voies privées</b>, qui sont pourtant exclus du reste de l\'audit : leur nom n\'est pas jugé (une absence de nom n\'y est pas une anomalie), mais une <b>ville en trop hors agglomération</b> y est une faute comme partout ailleurs. Ces reports portent le cas <b>H-VP</b> ; la ville se retire <b>à la main</b>, aucune correction automatique n\'est proposée sur ces voies.':
@@ -5566,8 +5659,8 @@
         '<b>🌐 Importa da URL</b>',
       'Même chose depuis une adresse (https uniquement).':
         'Stessa cosa da un indirizzo (solo https).',
-      '<b>Transférer ton travail d\'un PC à l\'autre</b> — tout se passe dans <b>☰</b> → <b>Sauvegarde &amp; partage</b> :':
-        '<b>Trasferire il tuo lavoro da un PC all\'altro</b> — tutto avviene in <b>☰</b> → <b>Salvataggio &amp; condivisione</b>:',
+      '<b>Transférer ton travail d\'un PC à l\'autre</b> — tout se passe dans <b>Scripts → Données</b> → <b>Sauvegarde &amp; partage</b> :':
+        '<b>Trasferire il tuo lavoro da un PC all\'altro</b> — tutto avviene in <b>Script → Dati</b> → <b>Salvataggio &amp; condivisione</b>:',
       'Sur le PC de départ, clique <b>⬇️ Exporter (polygones + communes)</b>. Tu obtiens un fichier <b>.json</b> : transfère-le comme tu veux (clé USB, courriel, cloud).':
         'Sul PC di partenza, clicca <b>⬇️ Esporta (poligoni + comuni)</b>. Ottieni un file <b>.json</b>: trasferiscilo come vuoi (chiavetta USB, e-mail, cloud).',
       'Sur le PC d\'arrivée, clique <b>⬆️ Importer un fichier</b> et choisis ce .json.':
@@ -5605,8 +5698,8 @@
         'In mancanza di un punto di accesso, il luogo costeggia la via che dichiara — un numero direbbe la stessa cosa.',
       '<b>… accès sur une AUTRE voie</b>':
         '<b>… accesso su un\'ALTRA strada</b>',
-      'La preuve inverse : le POI est à sa place, il n\'est <b>plus signalé du tout</b> — mais il reste compté dans le bilan.':
-        'La prova inversa: il luogo è al suo posto, <b>non viene più segnalato affatto</b> — ma resta contato nel bilancio.',
+      'La preuve inverse (une voie privée sans nom compte aussi) : le POI est à sa place, il n\'est <b>plus signalé du tout</b> — mais il reste compté dans le bilan.':
+        'La prova inversa (vale anche una strada privata senza nome): il luogo è al suo posto, <b>non viene più segnalato affatto</b> — ma resta contato nel bilancio.',
       '<b>📷 photo</b>':
         '<b>📷 foto</b>',
       'Un RPP photographié a été posé par quelqu\'un venu sur place. Il reste signalé, <b>en fin de liste</b>, avec la mention : regarde-le de près avant de le supprimer.':
@@ -5672,8 +5765,8 @@
         '<b>Non è un indirizzo duplicato</b>, malgrado ciò che il messaggio lascia credere. È un rifiuto di WME su <b>un numero preciso</b>, che persiste <b>anche dopo aver eliminato e salvato</b> il numero civico con lo stesso nome — e il numero civico, di suo, resta accettabile: solo il luogo è bloccato. È un <b>residuo lato server Waze</b>, invisibile nell\'editor. Nulla da correggere sulla mappa: annulla, e segnala l\'indirizzo esatto allo staff, che sa ripulirlo. Lo script <b>ricopia questo messaggio e lo spiega</b> in un banner, perché l\'avviso di WME si apre dietro la sua finestra.',
       '<b>Deux infobulles superposées</b>':
         '<b>Due suggerimenti sovrapposti</b>',
-      'D\'autres scripts posent aussi leur bulle au survol de la carte, et les deux se recouvrent — le script <b>ne peut pas arbitrer chez le voisin</b>. Décoche <b>Infobulle au survol</b> dans <b>☰ → Surlignage sur la carte</b> : le reste de l\'affichage (surlignage, couleurs) est conservé. Pour savoir quel script pose l\'autre bulle : clic droit dessus → <b>Inspecter</b>, son identifiant nomme presque toujours le script.':
-        'Anche altri script mostrano il loro riquadro al passaggio del mouse, e i due si sovrappongono — lo script <b>non può decidere a casa del vicino</b>. Deseleziona <b>Suggerimento al passaggio</b> in <b>☰ → Evidenziazione sulla mappa</b>: il resto della visualizzazione (evidenziazione, colori) è conservato. Per sapere quale script mostra l\'altro riquadro: tasto destro sopra → <b>Ispeziona</b>, il suo identificatore nomina quasi sempre lo script.',
+      'D\'autres scripts posent aussi leur bulle au survol de la carte, et les deux se recouvrent — le script <b>ne peut pas arbitrer chez le voisin</b>. Décoche <b>Infobulle au survol</b> dans <b>Scripts → Affichage → Surlignage sur la carte</b> : le reste de l\'affichage (surlignage, couleurs) est conservé. Pour savoir quel script pose l\'autre bulle : clic droit dessus → <b>Inspecter</b>, son identifiant nomme presque toujours le script.':
+        'Anche altri script mostrano il loro riquadro al passaggio del mouse, e i due si sovrappongono — lo script <b>non può decidere a casa del vicino</b>. Deseleziona <b>Suggerimento al passaggio</b> in <b>Script → Visualizzazione → Evidenziazione sulla mappa</b>: il resto della visualizzazione (evidenziazione, colori) è conservato. Per sapere quale script mostra l\'altro riquadro: tasto destro sopra → <b>Ispeziona</b>, il suo identificatore nomina quasi sempre lo script.',
       '<b>Analyse interrompue</b>':
         '<b>Analisi interrotta</b>',
       'Les constats qui supposent d\'avoir tout vu (villes sans polygone, cartouches d\'une voie entière) sont alors présentés comme <b>non fiables</b>, pas cachés.':
@@ -5731,6 +5824,8 @@
         'indirizzo assente',
       'alt en trop':
         'alt di troppo',
+      'ville en alternatif':
+        'città in alternativo',
       'alt manquant':
         'alt mancante',
       'cartouche (alt)':
@@ -7033,7 +7128,7 @@
     [/^(\d+) élément\(s\) naturel\(s\) écarté\(s\)$/, '$1 elemento/i naturale/i escluso/i'],
     [/^(\d+) bâti\(s\) sans nom écarté\(s\)$/, '$1 edificio/i senza nome escluso/i'],
     [/^(\d+) sur adresse d'autoroute$/, '$1 su indirizzo autostradale'],
-    [/^(\d+) à leur place \(accès sur une autre voie\)$/, '$1 al loro posto (accesso su un\'altra strada)'],
+    [/^(\d+) à leur place \(accès sur une autre voie ou une voie privée\)$/, '$1 al loro posto (accesso su un\'altra strada o una strada privata)'],
     [/^(\d+) avec photo$/, '$1 con foto'],
     [/^(\d+) seulement$/, 'solo $1']
   ];
@@ -9479,6 +9574,8 @@
    * (fond de lotissement, propriete profonde) : on s'abstient.
    */
   const RPP_PORTEE_VOIE_M = 120;
+  /** 2.64.00 : au-dela, « le point d'acces donne sur une voie privee sans nom » n'est plus affirme (une voie sans nom ne se nomme pas). */
+  const RPP_ACCES_PRIVEE_M = 20;
   /**
    * Rayon dans lequel un numero identique sur la MEME rue est le meme point
    * d'adresse. Au-dela, une longue rue peut porter deux fois le meme numero
@@ -9588,13 +9685,17 @@
       const d = distanceAuTrace(lon, lat, co);
       if (d > RPP_PORTEE_VOIE_M) continue;
       let nam = null; try { nam = readNaming(s); } catch (e) { /* segment hors modele */ }
-      candidats.push({ d, noms: nomsDeVoie(nam) });
+      const noms = nomsDeVoie(nam);
+      candidats.push({ d, noms, priveeSansNom: !!nam && !noms.length && s.roadType === 17 });   // non lu n'est pas « sans nom »
     }
     if (!candidats.length) return { noms: [], dist: Infinity, distAutreVoie: Infinity };
     candidats.sort((a, b) => a.d - b.d);
     const best = candidats[0];
     const autre = candidats.find(c => !memeVoie(best.noms, c.noms));
-    return { noms: best.noms, dist: best.d, distAutreVoie: autre ? autre.d : Infinity };
+    // 2.64.00 : devant une voie privee sans nom, les troncons sans nom voisins (la meme allee) ne sont pas une « autre voie ».
+    const nommee = best.priveeSansNom ? candidats.find(c => c.noms.length) : null;
+    return { noms: best.noms, dist: best.d, distAutreVoie: autre ? autre.d : Infinity,
+             priveeSansNom: best.priveeSansNom, distVoieNommee: nommee ? nommee.d : Infinity };
   }
 
   /**
@@ -9642,6 +9743,12 @@
         : 'le POI est le long de « ' + rue + ' » (' + Math.round(base.dist) + ' m), ' +
           'la voie de son adresse : un numéro porté par le segment dirait la même chose',
         source);
+    }
+    // 2.64.00 — l'acces est pose sur une voie PRIVEE SANS NOM (route de Fabas a Bellegarde-Marsal, n° 102 a 112) : le nom
+    // de la rue n'y va pas, donc le numero ne peut pas etre porte par ce segment. Le RPP est a sa place.
+    if (voieAcces && base.priveeSansNom && base.dist <= RPP_ACCES_PRIVEE_M && base.distVoieNommee - base.dist >= RPP_MARGE_VOIE_M) {
+      return fin('conforme', 'le point d\'accès donne sur une voie privée sans nom : le numéro ne peut pas être porté par ce segment',
+        'point d\'accès');
     }
     // 3. L'acces donne sur une AUTRE voie : c'est exactement le cas legitime.
     // ⚠️ La POSITION seule ne suffit pas a conclure ca — elle ne dit pas ou est
@@ -12612,6 +12719,38 @@
     } catch (e) { log('alternatif en double non retiré, segment ' + segmentId, e); return false; }
   }
 
+  /**
+   * Remplace l'alternatif « nom / ville » par la rue `versId` (meme nom, sans ville), a la meme place (2.64.00).
+   * ⚠️ `alternateStreetIds` REMPLACE la liste : on la relit a l'instant, et on ne change que l'identifiant dont le nom ET
+   * la ville sont ceux annonces. Un seul alternatif illisible ⇒ rien n'est ecrit sur ce segment.
+   * Sans `versId` : dit seulement si le remplacement est possible, sans rien ecrire (la rue n'est alors pas creee pour rien).
+   * Rend true (fait ou possible), null (l'alternatif vise n'y est plus) ou false (illisible, refuse).
+   * Ce nettoyage est accessoire : il rend false, il ne fait jamais echouer la correction (relecture du 31/12/2026).
+   */
+  async function remplacerAlt(segmentId, nom, ville, versId) {
+    try {
+      const DM = sdk.DataModel;
+      const s = await DM.Segments.getById({ segmentId });
+      if (!s || s.primaryStreetId == null) return false;
+      const alts = s.alternateStreetIds || [];
+      const suite = [];
+      let change = false;
+      for (const id of alts) {
+        const rue = await DM.Streets.getById({ streetId: id });
+        if (!rue) return false;
+        const c = rue.cityId == null ? null : await DM.Cities.getById({ cityId: rue.cityId });
+        const vise = (rue.name || '') === nom && !!c && !c.isEmpty && c.name === ville;
+        if (vise) change = true;
+        const garde = vise ? versId : id;
+        if (garde !== s.primaryStreetId && !suite.includes(garde)) suite.push(garde);
+      }
+      if (!change) return null;                 // deja partie : rien a faire, rien a dire
+      if (versId === undefined) return true;
+      await DM.Segments.updateAddress({ segmentId, addressData: { primaryStreetId: s.primaryStreetId, alternateStreetIds: suite } });
+      return true;
+    } catch (e) { log('ville non retirée de l\'alternatif, segment ' + segmentId, e); return false; }
+  }
+
   async function resoudreStreet(nom, nomVille, info) {
     const DM = sdk.DataModel;
     let city = null;
@@ -12853,10 +12992,14 @@
       if (!nom || nom === '‹sans nom›') continue;
       ops.push({ type: 'alt', nom, ville: ville === '‹sans ville›' ? '' : ville });
     }
+    // Seulement avec une autre ecriture : un retrait n'est jamais une correction a lui seul.
+    if (ops.length) {
+      for (const e of cur) if (e.champ === 'ville en alternatif' && e.retrait) ops.push({ type: 'alt', nom: e.retrait.nom, ville: '', remplace: e.retrait.ville });
+    }
     // Doublons eventuels
     const vus = new Set();
     const propres = ops.filter(o => {
-      const k = o.type + '|' + o.nom + '|' + o.ville;
+      const k = o.type + '|' + o.nom + '|' + o.ville + '|' + (o.remplace || '');
       if (vus.has(k)) return false; vus.add(k); return true;
     });
     return propres.length ? propres : null;
@@ -13804,13 +13947,31 @@
           // On n'utilise PAS `alternateStreetIds` de `addressData` : il REMPLACE
           // la liste, ce qui effacerait des alternatifs legitimes.
           const info = {};
+          // Retrait de ville : seuls les segments ou l'alternatif vise se relit ; les autres sont DITS, jamais comptes faits.
+          let faits = ids;
+          const nonRetiree = n => avertissements.push(trf('ville de « {nom} » non retirée en alternatif sur {n} segment(s) : retire-la à la main', { nom: op.nom, n }));
+          if (op.remplace) {
+            faits = [];
+            let refuses = 0;
+            for (const id of ids) { const r = await remplacerAlt(id, op.nom, op.remplace); if (r) faits.push(id); else if (r === false) refuses++; }
+            if (refuses) nonRetiree(refuses);
+            if (!faits.length) continue;
+          }
           const rue = await resoudreStreet(op.nom, op.ville, info);
           if (!rue) throw new Error('rue « ' + op.nom + ' » introuvable');
           // Une rue creee est un objet de plus : elle compte, et se retrouve par l'alternatif.
-          if (info.cree) autres.push({ o: 'r', id: rue.id, x: { seg: ids[0], alts: [{ nom: op.nom, ville: op.ville || '' }] } });
-          await sdk.DataModel.Segments.addAlternateStreet({ segmentIds: ids, streetId: rue.id });
+          if (info.cree) autres.push({ o: 'r', id: rue.id, x: { seg: faits[0], alts: [{ nom: op.nom, ville: op.ville || '' }] } });
+          if (op.remplace) {
+            const poses = [];
+            let rates = 0;
+            for (const id of faits) { const r = await remplacerAlt(id, op.nom, op.remplace, rue.id); if (r) poses.push(id); else if (r === false) rates++; }
+            faits = poses;
+            if (rates) nonRetiree(rates);
+            if (!faits.length) continue;
+          }
+          else await sdk.DataModel.Segments.addAlternateStreet({ segmentIds: ids, streetId: rue.id });
           ecrits++;
-          ids.forEach(id => editionSeg(id).alts.push({ nom: op.nom, ville: op.ville || '' }));
+          faits.forEach(id => editionSeg(id).alts.push({ nom: op.nom, ville: op.ville || '' }));
           // Le cartouche ne suit pas tout seul : voir `cartoucheAReprendre`.
           // On ne touche a rien si la rue en porte deja un — elle est PARTAGEE,
           // et l'ecraser deborderait sur tous les segments qui l'utilisent.
@@ -14124,6 +14285,11 @@
     border:1px solid var(--agn-bord, #cfd8dc);border-radius:4px}
   .agn-filtre:focus{border-color:var(--agn-bleu, #1e88e5);outline:none}
   .agn-note{font-size:11px;color:var(--agn-gris-clair, #78909c);margin:2px 0}
+  /* France : filtre et liste sur une seule ligne, dans la fenetre. */
+  #agn-commune-ici .agn-sect-c{display:flex;flex-wrap:wrap;gap:0 6px;padding:2px 0 6px}
+  #agn-commune-ici .agn-filtre{flex:1 1 120px;width:auto;min-width:0;margin:3px 0}
+  #agn-commune-ici .agn-sel{flex:2 1 180px;width:auto;min-width:0}
+  #agn-commune-ici .agn-note{flex:1 0 100%}
   .agn-deps{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:0 6px;
     max-height:120px;overflow-y:auto;border:1px solid #ddd;border-radius:4px;padding:4px;margin:4px 0;background:#fafafa}
   .agn-dep{display:flex;align-items:center;gap:4px;font-size:11px;padding:1px 2px;cursor:pointer;border-radius:3px}
@@ -14228,6 +14394,11 @@
   /* « Il en manque probablement » : un CONSTAT qui doit se voir, pas se lire
      entre les lignes — c'est ce qui evite de croire qu'on a fait le tour. */
   .agn-zone-manque{color:var(--agn-orange, #e65100);font-weight:600}
+  /* 2.64.00 : une ligne d'IGA est un vrai bouton (clavier compris). */
+  #agn-iga{margin:6px 0 2px}
+  #agn-iga .agn-iga-l{display:block;width:100%;height:auto;min-height:0;text-align:start;font:inherit;color:inherit}
+  .agn-iga-l > span{display:block}
+  .agn-iga-l:focus-visible{outline:2px solid var(--agn-bleu, #1e88e5);outline-offset:1px}
   .agn-traites{color:var(--agn-vert, #2e7d32);font-weight:600}
   /* Selection partielle : orange, parce qu'il y a un geste a faire (dezoomer). */
   .agn-selinfo{color:var(--agn-orange, #e65100);font-weight:600;cursor:help}
@@ -14878,6 +15049,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           <!-- Guidage pas a pas : ce qu'il faut faire MAINTENANT. Se vide tout
                seul quand il n'y a plus rien a guider. -->
           <div id="agn-guide"></div>
+          <!-- France (commune partout) : le choix de la commune vit ici, voir placerChoixCommune. -->
+          <div id="agn-commune-ici"></div>
           <button class="agn-btn primary" id="agn-scan" disabled title="Analyse le nommage et l'adressage de toute la commune choisie. Rien n'est enregistré : tu reliras chaque correction dans WME.">Analyser la commune</button>
           <!-- Selection rapide (idee de Glenan56) : NE PASSE PAS par l'analyse.
                C'est une loupe sur ce qui est a l'ecran, pour comparer d'un coup
@@ -14890,6 +15063,11 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
                 title="${esc(TITRE_SEL.horsVille)}">🌾 Hors ville</button>
             </div>
             <div id="agn-zone-info" class="agn-zone-info"></div>
+          </div>
+          <!-- 2.64.00 : controle des IGA, France seulement, sur la vue chargee. Lecture seule. -->
+          <div id="agn-iga">
+            <button class="agn-btn" id="agn-iga-go" disabled title="Contrôle les instructions de guidage (IGA) des virages chargés à l'écran. Ne porte que sur la vue, pas sur la commune entière. Ne modifie rien.">🔊 Contrôler les IGA de la vue</button>
+            <div id="agn-iga-info" class="agn-zone-info"></div>
           </div>
           <!-- Conteneur PROPRE a la progression : agn-stats est reecrit par
                renderResults(), une barre qui y vivrait serait effacee. -->
@@ -14979,6 +15157,10 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     ui.btnSelVille = o.querySelector('#agn-sel-ville');
     ui.btnSelHors = o.querySelector('#agn-sel-hors');
     ui.zoneInfo = o.querySelector('#agn-zone-info');
+    ui.zoneIga = o.querySelector('#agn-iga');
+    ui.btnIga = o.querySelector('#agn-iga-go');
+    ui.igaInfo = o.querySelector('#agn-iga-info');
+    if (ui.btnIga) ui.btnIga.onclick = () => controlerIga();
     // La selection est instantanee : elle ne lit que le modele deja charge, ne
     // touche NI au zoom NI au centre de la carte (arbitrage de l'auteur).
     const lancerSel = (btn, zone) => {
@@ -14999,7 +15181,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     ui.bandeauFix = o.querySelector('#agn-fix');
     // ⚠️ Audit du 25/09/2026 (accessibilite) : ces zones changent SANS que l'editeur y soit —
     //    bilans, statuts, erreurs. `role=status` les fait annoncer par un lecteur d'ecran.
-    [ui.stats, ui.bandeauFix, ui.statutContours, ui.zoneInfo].forEach(z => {
+    [ui.stats, ui.bandeauFix, ui.statutContours, ui.zoneInfo, ui.igaInfo].forEach(z => {
       if (z) { z.setAttribute('role', 'status'); z.setAttribute('aria-live', 'polite'); }
     });
     ui.results = o.querySelector('#agn-results');
@@ -15247,7 +15429,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
   }
 
   function basculerVolet(force) {
-    const ouvrir = force !== undefined ? force : !ui.volet.classList.contains('agn-volet-ouvert');
+    // France : plus de volet, le choix de la commune est dans la fenetre (voir placerChoixCommune).
+    const ouvrir = !REF.communePartout && (force !== undefined ? force : !ui.volet.classList.contains('agn-volet-ouvert'));
     ui.volet.classList.toggle('agn-volet-ouvert', ouvrir);
     ui.btnDonnees.classList.toggle('agn-on', ouvrir);
     if (ouvrir) { placerVolet(); majResumeSections(); }
@@ -15504,7 +15687,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     // ⚠️ `querySelectorAll` : une etape peut designer PLUSIEURS elements — a la
     // fin du zonage, le bouton « Terminer » ET le bilan de couverture, parce
     // qu'il faut lire le second avant de cliquer le premier.
-    if (g.dansVolet && !voletOuvert) {
+    if (g.dansVolet && !voletOuvert && !REF.communePartout) {
       const chemin = document.getElementById('agn-donnees');
       if (chemin) chemin.classList.add('agn-guide');
     } else if (g.cible) {
@@ -15593,7 +15776,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
       { id: 'demarrage', titre: '🚀 Démarrage rapide', ouvert: true, corps: `
         ${siZonage(`<p class="agn-aide-video">🎬 <b><a href="https://drive.google.com/file/d/1f1zLZQvBatKcZv9dQ6dCtRN-VDXAiq6_/view" target="_blank" rel="noopener">Voir en vidéo : la zone bâtie, et les villages rattachés</a></b> — 1 minute, sur l'exemple de Gruissan. C'est le point sur lequel on se trompe le plus souvent.</p>`)}
         <ol>
-          <li><b>Charge les contours</b> de ${motUniteArticle()} : bouton <b>☰</b> puis
+          <li><b>Charge les contours</b> de ${motUniteArticle()} : panneau <b>Scripts</b> de WME, onglet <b>Données</b>,
             <b>Contours communaux</b> → <b>${REF.sourceContours ? REF.sourceContours.libelle : 'Télécharger et charger'}</b>. Une fois pour toutes.</li>
           <li><b>Choisis la commune</b> dans la liste. Celles qui sont sous tes yeux
             remontent en tête (<b>📍 Sous les yeux</b>).</li>
@@ -15686,6 +15869,17 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           Une ville portée par un nom <b>alternatif</b> ne compte pas${siZonage(` : hors agglomération,
           c'est justement le nommage attendu`)}.</div>` },
 
+      ...(REF.communePartout ? [{ id: 'iga', titre: '🔊 Contrôle des IGA (instructions de guidage)', corps: `
+        <p>Le bouton <b>🔊 Contrôler les IGA de la vue</b> lit les instructions de guidage des virages affichés et signale quatre cas. <b>Il ne modifie rien.</b></p>
+        <table class="agn-aide-t">
+          <tr><td><b>Cartouche absent de la rue</b></td><td>L'IGA affiche un numéro que la rue où l'on entre ne porte ni en principal ni en alternatif. Bretelles, giratoires et rues sans nom ne sont pas jugés.</td></tr>
+          <tr><td><b>Autoroute en direction</b></td><td>Une autoroute est dans « En direction de » : elle se met en cartouche.</td></tr>
+          <tr><td><b>Voix différente</b></td><td>La voix annonce un autre numéro que celui qui s'affiche.</td></tr>
+          <tr><td><b>Rue non annoncée</b></td><td>On entre sur une rue qui porte une Dxxx en alternatif, et l'IGA n'annonce ni ce numéro ni le nom de la rue.</td></tr>
+        </table>
+        <p>Le cartouche seul et le cartouche avec le nom de rue sont <b>tous deux admis</b> : une IGA conforme ne se réécrit pas. Règle complète : <a href="https://www.waze.com/discuss/t/guidage-bonnes-pratiques-iga/375602" target="_blank" rel="noopener">Bonnes pratiques IGA</a>.</p>
+        <div class="agn-aide-note">⚠️ <b>Seule la vue chargée est contrôlée, jamais la commune entière</b> : WME ne donne les IGA que pour les segments affichés. Zoome à 17, puis déplace la carte et reclique, secteur par secteur. Le panneau sur place a toujours raison : compare avant de corriger.</div>` }] : []),
+
       { id: 'resultats', titre: '📋 Lire et traiter les résultats', corps: `
         <p>Trois onglets, trois sujets : <b>Segments</b> (le nommage), <b>Numérotation</b>
           (numéros de rue et POI résidentiels), <b>POI</b> (l'adresse des vrais lieux).
@@ -15724,10 +15918,10 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
       { id: 'regles', titre: REF.aideReglesTitre, corps: REF.aideRegles() },
 
       { id: 'controles', titre: '🏷️ Ce que chaque contrôle vérifie', corps: `
-        <p>Tout se décoche, dans <b>☰ → Contrôles</b>. Un contrôle décoché ne signale rien
+        <p>Tout se décoche, dans <b>Scripts → Analyse → Contrôles</b>. Un contrôle décoché ne signale rien
           et le bilan le rappelle.</p>
         <table class="agn-aide-t">
-          ${selonZonage(`<tr><td><b>Nommage : la commune partout</b></td><td>Le cœur : tout segment porte sa commune, avec le nom de voie en principal et le numéro de route en alternatif. Les autoroutes et voies express n'en portent pas.<br>Un segment <b>sans commune en principal</b> suit le plus souvent l'ancienne règle hors agglomération : il a son propre groupe, à reprendre au fil de tes éditions. Un alternatif <span class="agn-aide-ex">D12 / Commune</span> déjà en place est accepté.<br>Les parkings et les voies privées ne sont regardés que si tu coches « Inclure parkings et voies privées ».</td></tr>`, '')}
+          ${selonZonage(`<tr><td><b>Nommage : la commune partout</b></td><td>Le cœur : tout segment porte sa commune, avec le nom de voie en principal et le numéro de route en alternatif. Les autoroutes et voies express n'en portent pas.<br>Un segment <b>sans commune en principal</b> suit le plus souvent l'ancienne règle hors agglomération : il a son propre groupe, à reprendre au fil de tes éditions. Un alternatif <span class="agn-aide-ex">D12 / Commune</span> déjà en place est accepté ; sa ville part avec la prochaine correction de nom du segment.<br>Les parkings et les voies privées ne sont regardés que si tu coches « Inclure parkings et voies privées ».</td></tr>`, '')}
           ${siZonage(siControle("nommageZone", `<tr><td><b>Nommage agglo / hors agglo</b></td><td>Le cœur : en agglomération une voie porte la ville, hors agglomération elle ne la porte pas — et le numéro de route passe au principal.<br>⚠️ <b>Y compris sur les parkings et les voies privées</b>, qui sont pourtant exclus du reste de l'audit : leur nom n'est pas jugé (une absence de nom n'y est pas une anomalie), mais une <b>ville en trop hors agglomération</b> y est une faute comme partout ailleurs. Ces reports portent le cas <b>H-VP</b> ; la ville se retire <b>à la main</b>, aucune correction automatique n'est proposée sur ces voies.</td></tr>`))}
           ${siControle("cartouches", `<tr><td><b>Cartouches</b></td><td>Un numéro de route (Dxxx, Nxxx, Cxxx) doit porter son écusson.${selonZonage(' Si <b>tous</b> les segments d\'une voie nommée sont sur la même Dxxx, le cartouche va aussi sur son nom principal ; un seul segment hors de la Dxxx, et on ne le pose pas.', ' ⚠️ En agglomération, <b>aucun cartouche sur un nom de rue en principal</b>.')}</td></tr>`)}
           ${siControle("bretelles", `<tr><td><b>Bretelles</b></td><td>Ne portent <b>jamais</b> de ville.</td></tr>`)}
@@ -15783,7 +15977,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           <tr><td><b>… doublon</b></td><td>Le même numéro est déjà posé sur la même rue, tout près : le POI fait double emploi.</td></tr>
           <tr><td><b>… accès sur sa propre voie</b></td><td>Le point d'accès du POI donne sur la voie de son adresse : il n'exprime aucun décalage.</td></tr>
           <tr><td><b>… le long de sa rue</b></td><td>Faute de point d'accès, le POI longe la rue qu'il déclare — un numéro dirait la même chose.</td></tr>
-          <tr><td><b>… accès sur une AUTRE voie</b></td><td>La preuve inverse : le POI est à sa place, il n'est <b>plus signalé du tout</b> — mais il reste compté dans le bilan.</td></tr>
+          <tr><td><b>… accès sur une AUTRE voie</b></td><td>La preuve inverse (une voie privée sans nom compte aussi) : le POI est à sa place, il n'est <b>plus signalé du tout</b> — mais il reste compté dans le bilan.</td></tr>
           <tr><td><b>📷 photo</b></td><td>Un RPP photographié a été posé par quelqu'un venu sur place. Il reste signalé, <b>en fin de liste</b>, avec la mention : regarde-le de près avant de le supprimer.</td></tr>
         </table>
         <p><b>📏 Une mesure, et pas une règle.</b> Un contrôle <b>décoché par défaut</b> compte les
@@ -15831,7 +16025,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           <tr><td><b>🌐 Importer depuis l'URL</b></td><td>Même chose depuis une adresse (https uniquement).</td></tr>
         </table>
         <p><b>Transférer ton travail d'un PC à l'autre</b> — tout se passe dans
-          <b>☰</b> → <b>Sauvegarde &amp; partage</b> :</p>
+          <b>Scripts → Données</b> → <b>Sauvegarde &amp; partage</b> :</p>
         <ol>
           <li>Sur le PC de départ, clique <b>⬇️ Exporter (polygones + communes)</b>.
             Tu obtiens un fichier <b>.json</b> : transfère-le comme tu veux (clé USB,
@@ -15855,7 +16049,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           <tr><td><b>Numéros non chargés</b></td><td>WME ne descend les numéros de rue qu'<b>à partir du zoom 18</b>.</td></tr>
           <tr><td><b>POI résidentiels absents</b></td><td>Ils ne sont servis qu'à partir du <b>zoom 17</b> — d'où la voie rapide, qui ne dépend pas du zoom.</td></tr>
           <tr><td><b>« a un numéro de rue invalide »</b></td><td><b>Ce n'est pas un doublon d'adresse</b>, malgré ce que le message laisse croire. Refus de WME sur <b>un numéro précis</b>, qui persiste <b>même après avoir supprimé et enregistré</b> le numéro de rue du même nom — et le numéro de rue, lui, reste acceptable : seul le lieu est bloqué. C'est un <b>résidu côté serveur Waze</b>, invisible dans l'éditeur. Rien à corriger sur la carte : annule, et signale l'adresse exacte au staff, qui sait la purger. Le script <b>recopie ce message et l'explique</b> dans un bandeau, car l'alerte de WME s'affiche derrière sa fenêtre.</td></tr>
-          <tr><td><b>Deux infobulles superposées</b></td><td>D'autres scripts posent aussi leur bulle au survol de la carte, et les deux se recouvrent — le script <b>ne peut pas arbitrer chez le voisin</b>. Décoche <b>Infobulle au survol</b> dans <b>☰ → Surlignage sur la carte</b> : le reste de l'affichage (surlignage, couleurs) est conservé. Pour savoir quel script pose l'autre bulle : clic droit dessus → <b>Inspecter</b>, son identifiant nomme presque toujours le script.</td></tr>
+          <tr><td><b>Deux infobulles superposées</b></td><td>D'autres scripts posent aussi leur bulle au survol de la carte, et les deux se recouvrent — le script <b>ne peut pas arbitrer chez le voisin</b>. Décoche <b>Infobulle au survol</b> dans <b>Scripts → Affichage → Surlignage sur la carte</b> : le reste de l'affichage (surlignage, couleurs) est conservé. Pour savoir quel script pose l'autre bulle : clic droit dessus → <b>Inspecter</b>, son identifiant nomme presque toujours le script.</td></tr>
           <tr><td><b>Analyse interrompue</b></td><td>Les constats qui supposent d'avoir tout vu (villes sans polygone, cartouches d'une voie entière) sont alors présentés comme <b>non fiables</b>, pas cachés.</td></tr>
           <tr><td><b>Rien n'est enregistré</b></td><td>Le compteur de la fenêtre rappelle combien de modifications attendent dans WME. <b>C'est toi qui enregistres.</b></td></tr>
           <tr><td><b>Pastille rouge ⟳ dans l'en-tête</b></td><td>Une <b>version plus récente est publiée</b> sur GreasyFork : le clic ouvre sa page, et c'est ton gestionnaire de scripts qui installe. Elle reste éteinte tant que ta version est à jour — <b>et aussi si tu es hors ligne</b> : elle ne s'allume que sur une réponse claire, jamais par précaution.</td></tr>
@@ -17341,12 +17535,37 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
   }
 
   /**
+   * Ou vit le choix de la commune (2.64.00, demande de l'auteur du 31/12/2026). En France il n'y a plus rien a
+   * tracer : un volet entier pour une seule liste etait de trop. Le bloc passe dans la fenetre, sous le guidage,
+   * et le volet disparait avec son bouton ☰. En Italie il reprend sa place dans le volet.
+   * On DEPLACE le noeud : les gestionnaires poses par `buildOverlay` restent attaches.
+   */
+  function placerChoixCommune(partout) {
+    const corps = ui.selCommune && ui.selCommune.closest('.agn-sect-c');
+    const hote = ui.overlay && ui.overlay.querySelector('#agn-commune-ici');
+    const sec = ui.sections && ui.sections.commune;
+    if (!corps || !hote || !sec) return;
+    const cible = partout ? hote : sec;
+    if (corps.parentNode !== cible) {
+      cible.appendChild(corps);
+      corps.style.display = '';                 // le volet a pu le laisser replie
+      if (!partout) replierSection('commune', true);
+    }
+    // Le champ change de fenetre avec le pays : on le prend par sa section, pas par l'overlay (« code ISTAT » restait en France).
+    const filtre = corps.querySelector('#agn-commune-f');
+    if (filtre) filtre.placeholder = 'filtrer par nom ou code ' + instituts() + '…';
+    if (ui.btnDonnees) ui.btnDonnees.style.display = partout ? 'none' : '';
+    if (partout && ui.volet && ui.volet.classList.contains('agn-volet-ouvert')) basculerVolet(false);
+  }
+
+  /**
    * Ce que l'interface montre selon la regle du pays (2.63.00). Commune partout : plus de section
    * « Agglomération », plus de seuil d'entree d'agglo, et la selection rapide parle de commune.
    * Les polygones deja traces restent en memoire et dans les sauvegardes.
    */
   function majHabillage() {
     const partout = !!REF.communePartout;
+    placerChoixCommune(partout);
     const sec = ui.sections && ui.sections.agglo;
     if (sec) sec.style.display = partout ? 'none' : '';
     const seuil = document.getElementById('agn-r-seuil-agglo');
@@ -17870,6 +18089,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
    * lit comme une panne.
    */
   function majBoutonsZone() {
+    majBoutonIga();
     const boutons = [[ui.btnSelVille, 'ville'], [ui.btnSelHors, 'horsVille']];
     const enFr = (() => { try { return paysServi(); } catch (e) { return true; } })();
     const dispo = !!communeActive && enFr && !edition;
@@ -17883,6 +18103,305 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
         : (REF.communePartout ? TITRE_SEL_PARTOUT : TITRE_SEL)[zone];
     });
     if (ui.zoneInfo && !dispo) ui.zoneInfo.innerHTML = '';
+  }
+
+  // ===========================================================================
+  // CONTROLE DES IGA (2.64.00) — France seulement, LECTURE SEULE, vue chargee seulement.
+  //
+  // Regle : wiki 375602 (bonnes pratiques IGA). Demande de l'auteur du 31/12/2026 : avec la commune
+  // partout, le nom de la rue passe en principal et le numero en alternatif — une IGA posee avant
+  // peut annoncer un numero que la rue ne porte plus, ou taire les deux.
+  //
+  // ⚠️ `app/Features` rend `connections` vide : les IGA ne se lisent QUE par le SDK, segment par
+  //    segment, sur ce que WME a charge. Le controle ne voit donc jamais toute la commune, et
+  //    l'interface le DIT a chaque passage.
+  // ⚠️ Dans le doute, on se tait : une IGA conforme ne se reecrit pas (wiki). Les cas admis par le
+  //    wiki (« A4 (Metz-Nancy) », « Toulouse par A62 » dans la voix, A89 + E70, « Toutes directions ») ne sont
+  //    pas signales, et rien n'est propose en ⚡.
+  // ⚠️ Les textes d'une IGA sont saisis par d'autres editeurs : tout passe par `esc()` a l'affichage.
+  // ===========================================================================
+
+  /** Un champ d'IGA (texte, panneau {signText, direction}, ou liste des deux) en liste de textes. PURE. */
+  function igaTextes(champ) {
+    const liste = Array.isArray(champ) ? champ : champ == null ? [] : [champ];
+    return liste.map(x => {
+      if (x && typeof x === 'object') return [x.signText, x.direction].filter(v => typeof v === 'string' && v.trim()).join(' ');
+      return typeof x === 'string' ? x : '';
+    }).map(t => t.trim()).filter(Boolean);
+  }
+
+  /**
+   * Les numeros de route cites dans un texte : [{ num, cle }]. PURE.
+   * `cle` sert a COMPARER, et elle est tolerante a dessein : le suffixe tombe (D77E1 = D77, A6a = A6)
+   * et les voies communales se valent (C10 = VC10). « Porte A3 », « Sortie A1 » ne sont pas des routes.
+   */
+  function igaNumeros(texte) {
+    const re = /(?<![\p{L}\d_-])(CR|CV|CC|VC|RC|RD|RN|A|N|D|M|E|T|C)\s?(\d{1,4})([bB][iI][sS]|[tT][eE][rR]|[qQ][uU][aA][tT][eE][rR]|[a-zA-Z]{0,2}\d{0,2})(?![\p{L}\d])/gu;
+    const out = [], t = String(texte || '');
+    for (const m of t.matchAll(re)) {
+      if (/(?<!\p{L})(?:sortie|porte|terminal|hall|parking|quai|b[âa]timent|zone|secteur|lot|aire|niveau)\s*(?:de\s*)?$/iu.test(t.slice(0, m.index))) continue;
+      const lettre = /^(?:CR|CV|CC|VC|RC|C)$/.test(m[1]) ? 'C' : /^R[DN]$/.test(m[1]) ? m[1][1] : m[1];   // RD12 = D12
+      out.push({ num: (m[1] + m[2] + m[3]).toUpperCase(), cle: lettre + Number(m[2]) });
+    }
+    return out;
+  }
+
+  /** Une autoroute dans « En direction de » ? Rend son numero, ou null. « A4 (Metz-Nancy) » est admis. PURE. */
+  function igaAutorouteEnDirection(texte) {
+    if (/\([^)]*\p{L}[^)]*\)/u.test(texte)) return null;      // wiki : la totalite du panneau, villes entre parentheses
+    const a = igaNumeros(texte).find(n => n.cle[0] === 'A');
+    return a ? a.num : null;
+  }
+
+  const igaMots = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .split(/[^a-z0-9]+/).filter(Boolean);
+
+  /**
+   * Le texte annonce-t-il cette rue ? Un seul mot PROPRE a la rue suffit (« Rte de Fabas » vaut « Route de
+   * Fabas », « Rue du 8 Mai » vaut « Rue du 8 Mai 1945 ») : une abreviation n'est pas un oubli. Le type de voie
+   * et les petits mots ne comptent pas. PURE.
+   */
+  function igaAnnonceRue(texte, nomRue) {
+    const communs = /^(?:rue|route|rte|avenue|av|boulevard|bd|bvd|chemin|che|allees?|impasse|place|pl|quai|cours|voie|pont|sur|sous|des|les|aux|une|saint|sainte|.{1,2})$/;
+    const mots = igaMots(nomRue), dits = igaMots(texte), propres = mots.filter(m => !communs.test(m));
+    return propres.length ? propres.some(m => dits.includes(m)) : !!mots.length && dits.includes(mots[mots.length - 1]);
+  }
+
+  /**
+   * Les ecarts d'UNE IGA. PURE.
+   * `sortie` : { nam, bretelle, giratoire } du segment ou l'on entre ; `nomEntree` : le nom principal d'ou l'on vient.
+   * Rend [{ code, num, attendu }] ; vide = rien a dire (conforme, ou douteux).
+   */
+  function ecartsIga(guidage, sortie, nomEntree) {
+    if (!guidage || !sortie || !sortie.nam) return [];
+    const visuel = igaTextes(guidage.visualInstruction), vers = igaTextes(guidage.towards),
+          panneau = igaTextes(guidage.exitSigns), voix = typeof guidage.tts === 'string' ? guidage.tts.trim() : '';
+    if (!visuel.length && !vers.length && !panneau.length && !voix) return [];
+    const out = [];
+    const nVisuel = igaNumeros(visuel.join(' ; ')), nVoix = igaNumeros(voix), nVers = igaNumeros(vers.join(' ; '));
+    const parmi = (liste, n) => liste.some(x => x.cle === n.cle);
+    const nam = sortie.nam, principal = ((nam.primary && nam.primary.name) || '').trim();
+    const entrees = [nam.primary, ...(nam.alts || [])].filter(Boolean);
+    // Une bretelle, un giratoire ou une rue sans nom n'ont pas de numero a comparer.
+    const comparable = !!principal && !sortie.bretelle && !sortie.giratoire;
+
+    // 1. Le cartouche de l'IGA n'est dans aucun nom de la rue. Les Exxx s'ajoutent a une autoroute et
+    //    ne se portent pas toujours en nom ; « par A62 » annonce un passage, pas la rue ou l'on entre.
+    //    Un seul cartouche reconnu suffit : un panneau peut en porter plusieurs.
+    if (comparable) {
+      const portes = igaNumeros(entrees.map(e => (e.name || '') + ' ; ' + (e.signText || '')).join(' ; '));
+      const passage = igaNumeros((voix + ' ; ' + vers.join(' ; ')).split(/\b(?:par|via)\s+/i).slice(1).join(' ; '));
+      const aVoir = nVisuel.filter(n => n.cle[0] !== 'E' && !parmi(passage, n));
+      if (aVoir.length && !aVoir.some(n => parmi(portes, n))) {
+        out.push({ code: 'cartoucheAbsent', num: aVoir.map(n => n.num).join(', '), attendu: '' });
+      }
+    }
+
+    // 2. Une autoroute dans « En direction de » (le champ entier : « A4 » et « (Metz-Nancy) » peuvent
+    //    etre deux morceaux).
+    const auto = igaAutorouteEnDirection(vers.join(' '));
+    if (auto) out.push({ code: 'autorouteDirection', num: auto, attendu: '' });
+
+    // 3. La voix annonce un autre numero que celui qu'on affiche. Sans cartouche affiche, rien a
+    //    comparer (« Toulouse par A62 ») ; un numero lu dans la direction ou la sortie compte comme affiche.
+    if (nVisuel.length && nVoix.length) {
+      const affiches = nVisuel.concat(nVers, igaNumeros(panneau.join(' ; ')));
+      if (!nVoix.some(n => parmi(affiches, n))) {
+        out.push({ code: 'voixDifferente', num: nVoix.map(n => n.num).join(', '), attendu: nVisuel.map(n => n.num).join(', ') });
+      }
+    }
+
+    // 4. On entre sur une rue nommee qui porte une Dxxx en alternatif, et l'IGA ne dit ni l'une ni
+    //    l'autre. Muet si : un numero est deja affiche (cas 1), un panneau de sortie ou « Toutes
+    //    directions » fait foi, une rocade, ou l'on reste sur la meme rue.
+    if (comparable && !nVisuel.length && !panneau.length && !igaNumeros(principal).length &&
+        principal !== String(nomEntree || '').trim()) {
+      const routes = igaNumeros((nam.alts || []).map(e => e.name || '').join(' ; ')).filter(n => /^[DNM]/.test(n.cle));
+      const annonce = visuel.join(' ; ') + ' ; ' + voix, tout = annonce + ' ; ' + vers.join(' ; ');
+      if (routes.length && !igaNumeros(tout).some(n => parmi(routes, n)) && !igaAnnonceRue(annonce, principal) &&
+          !/rocade|p[ée]riph/i.test(tout + ' ' + entrees.map(e => e.name || '').join(' ')) &&
+          !/\b(?:toutes|autres)\s+directions\b/i.test(tout)) {
+        out.push({ code: 'rueMuette', num: routes[0].num, attendu: principal });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Lit les IGA des virages dont le segment d'entree est charge. `lire` porte les acces au SDK (le banc
+   * les simule). Chaque lecture est encaissee a part : un voisin non charge fait lever une erreur au
+   * SDK, et une IGA qu'on n'a pas pu juger se COMPTE — elle ne passe pas pour conforme.
+   */
+  async function lireIgaVue(segments, lire, avancer) {
+    const parId = new Map((segments || []).map(s => [String(s.id), s]));
+    const noms = new Map();
+    const nommage = async id => {
+      const k = String(id);
+      if (!noms.has(k)) { let n; try { n = await lire.nommage(id); } catch (e) { n = null; } noms.set(k, n); }
+      return noms.get(k);
+    };
+    const bilan = { segments: 0, segmentsEnErreur: 0, virages: 0, iga: 0, nonJugees: 0, ecarts: [] };
+    const vus = new Set();
+    for (const s of segments || []) {
+      if (!s.dansLaVue) continue;
+      bilan.segments++;
+      let virages;
+      try { virages = (await lire.virages(s.id)) || []; } catch (e) { bilan.segmentsEnErreur++; continue; }
+      for (const t of virages) {
+        if (!t || vus.has(t.id)) continue;
+        vus.add(t.id); bilan.virages++;
+        const g = t.turnGuidance;
+        if (!g || t.isAllowed === false || t.isUTurn) continue;
+        if (!igaTextes(g.visualInstruction).length && !igaTextes(g.towards).length &&
+            !igaTextes(g.exitSigns).length && !(typeof g.tts === 'string' && g.tts.trim())) continue;
+        bilan.iga++;
+        // Chemins et boites de jonction : la rue de sortie n'est pas celle du premier virage.
+        const vers = parId.get(String(t.toSegmentId));
+        const nam = vers && !t.isPathTurn && !t.isJunctionBoxTurn ? await nommage(t.toSegmentId) : null;
+        if (!nam || nam.servi === false) { bilan.nonJugees++; continue; }
+        const origine = await nommage(t.fromSegmentId);
+        const nomEntree = (origine && origine.primary && origine.primary.name) || '';
+        const ecarts = ecartsIga(g, { nam, bretelle: vers.bretelle, giratoire: vers.giratoire }, nomEntree);
+        if (ecarts.length) {
+          bilan.ecarts.push({ de: t.fromSegmentId, vers: t.toSegmentId, nomEntree, nomSortie: nam.primary.name || '',
+                              point: s.points ? s.points[t.fromSegmentFwd === false ? 0 : s.points.length - 1] : null,
+                              guidage: g, ecarts });
+        }
+      }
+      if (avancer) avancer(bilan.segments);
+    }
+    return bilan;
+  }
+
+  /** La phrase d'un ecart, echappee : elle part dans `innerHTML`. */
+  function phraseIga(e) {
+    const v = { num: esc(e.num), attendu: esc(e.attendu) };
+    switch (e.code) {
+      case 'cartoucheAbsent': return trf('Le cartouche {num} n\'est ni dans le nom principal ni dans les alternatifs de la rue où l\'on entre.', v);
+      case 'autorouteDirection': return trf('{num} est dans « En direction de » : une autoroute se met en cartouche.', v);
+      case 'voixDifferente': return trf('La voix annonce {num}, alors que l\'écran affiche {attendu}.', v);
+      default: return trf('L\'IGA n\'annonce ni {num} ni « {attendu} ».', v);
+    }
+  }
+
+  /** Ce que dit l'IGA, champ par champ, echappe. */
+  function resumeIga(g) {
+    const ligne = (titre, t) => t ? tr(titre) + ' : ' + esc(t) : '';
+    return [ligne('Instructions visuelles', igaTextes(g.visualInstruction).join(' + ')),
+            ligne('En direction de', igaTextes(g.towards).join(' + ')),
+            ligne('Panneau de sortie', igaTextes(g.exitSigns).join(' + ')),
+            ligne('Voix', typeof g.tts === 'string' ? g.tts.trim() : '')].filter(Boolean).join(' · ');
+  }
+
+  /** Le compte rendu : la LIMITE d'abord dite, meme quand tout va bien. Zero est un resultat, pas un silence. */
+  function htmlBilanIga(b) {
+    let t;
+    const lus = b.segments - b.segmentsEnErreur, incomplet = !b.virages || (lus >= 10 && b.virages * 2 < lus);
+    if (!b.segments) t = tr('Aucun segment chargé dans la vue : rapproche la carte, puis reclique.');
+    else if (b.segmentsEnErreur === b.segments) t = tr('WME n\'a laissé lire aucun virage de la vue : rien n\'a été contrôlé.');
+    // Mesure le 31/12/2026 (Le Pontet) : zoom 15 = 3 virages pour 2 160 segments, zoom 16 = 3 345 pour 1 238.
+    // Sans les virages, « aucune IGA » serait un faux constat, et un « 0 a verifier » aussi.
+    else if (incomplet && !b.iga) t = tr('WME n\'a pas chargé les virages à ce zoom : rien n\'a été contrôlé. Zoome à 16 ou plus, attends la fin du chargement, puis reclique.');
+    else if (!b.iga) t = trf('Aucune IGA sur les {n} virage(s) lus dans la vue.', { n: b.virages });
+    else if (incomplet) t = trf('<b>{n}</b> IGA lue(s), <b>{e}</b> à vérifier, mais WME n\'a pas chargé tous les virages : zoome à 16 ou plus, puis reclique.', { n: b.iga, e: b.ecarts.length });
+    else t = trf('<b>{n}</b> IGA lue(s) dans la vue, <b>{e}</b> à vérifier.', { n: b.iga, e: b.ecarts.length });
+    if (b.nonJugees) t += ' ' + trf('{n} non contrôlée(s) : segment voisin non chargé, chemin ou boîte de jonction.', { n: b.nonJugees });
+    if (b.segmentsEnErreur && b.segmentsEnErreur < b.segments) {
+      t += ' ' + trf('{n} segment(s) illisible(s) : zoome à 17, puis reclique.', { n: b.segmentsEnErreur });
+    }
+    return t + ' <span class="agn-zone-manque">' + tr('⚠️ Seule la vue chargée est contrôlée, pas la commune entière.') + '</span> ' +
+      '<span class="agn-note">' + tr('Déplace la carte et reclique, secteur par secteur. Rien n\'est modifié : compare avec le panneau avant de corriger.') + '</span>' +
+      b.ecarts.map((x, i) => '<button type="button" class="agn-item agn-iga-l" data-iga="' + i + '" title="' +
+        esc(tr('Sélectionne les deux segments de ce virage dans WME')) + '"><b>' +
+        esc(x.nomEntree || tr('voie sans nom')) + ' → ' + esc(x.nomSortie || tr('voie sans nom')) + '</b>' +
+        x.ecarts.map(e => '<span class="agn-warn">' + phraseIga(e) + '</span>').join('') +
+        '<span class="agn-d">' + resumeIga(x.guidage) + '</span></button>').join('');
+  }
+
+  let igaEnCours = false;
+
+  /** Le bouton : lit la vue, sans la deplacer, et affiche. */
+  async function controlerIga() {
+    if (igaEnCours || !ui.igaInfo || !ui.btnIga) return;
+    igaEnCours = true;
+    majBoutonIga();
+    ui.igaInfo.textContent = tr('Lecture des IGA de la vue…');
+    try {
+      await evaluerPays();                                 // la carte a pu passer une frontiere depuis
+      if (!REF.communePartout || !paysServi()) { ui.igaInfo.innerHTML = ''; return; }
+      let ext; try { ext = await sdk.Map.getMapExtent(); } catch (e) { ext = null; }
+      const segments = ((await sdk.DataModel.Segments.getAll()) || []).filter(s => s && s.id != null).map(s => {
+        const points = (s.geometry && s.geometry.coordinates) || [];
+        return { id: s.id, points, bretelle: s.roadType === REF.typeBretelle, giratoire: s.junctionId != null,
+                 // `getAll()` garde des segments de l'ancienne vue apres un saut de carte.
+                 dansLaVue: points.length > 0 && (!ext || ext.length !== 4 ||
+                   points.some(p => p[0] >= ext[0] && p[0] <= ext[2] && p[1] >= ext[1] && p[1] <= ext[3])) };
+      });
+      const bilan = await lireIgaVue(segments, {
+        virages: async id => await sdk.DataModel.Turns.getTurnsFromSegment({ segmentId: id }),
+        nommage: async id => {
+          const a = await sdk.DataModel.Segments.getAddress({ segmentId: id });
+          const n = nommageDeAdresse(a);
+          // Pres d'une frontiere, la vue melange deux pays : la regle ne vaut que du cote francais.
+          const ref = a && a.country ? referentielPour(a.country.name || null, a.country.abbr || null) : REF;
+          if (n) n.servi = !!(ref && ref.communePartout);
+          return n;
+        }
+      }, n => { if (n % 100 === 0) ui.igaInfo.textContent = trf('Lecture des IGA de la vue… {n} segments', { n }); });
+      if (!REF.communePartout) { ui.igaInfo.innerHTML = ''; return; }        // la carte a change de pays entre-temps
+      ui.igaInfo.innerHTML = htmlBilanIga(bilan);
+      ui.igaInfo.querySelectorAll('.agn-iga-l').forEach(b => {
+        b.onclick = () => montrerIga(bilan.ecarts[Number(b.dataset.iga)], b)
+          .catch(e => log('IGA : sélection impossible', e));
+      });
+    } catch (e) {
+      log('contrôle des IGA impossible', e);
+      ui.igaInfo.textContent = tr('Contrôle des IGA impossible.') + ' ' + ((e && e.message) || e);
+    } finally {
+      igaEnCours = false;
+      majBoutonIga();
+    }
+  }
+
+  /** Selectionne les deux segments du virage ; la carte ne bouge que si le virage est sorti de la vue. */
+  async function montrerIga(x, bouton) {
+    if (!x) return;
+    const gen = ++selGen;                                  // annule une selection encore en vol
+    ui.igaInfo.querySelectorAll('.agn-iga-absent').forEach(x => x.remove());
+    ui.igaInfo.querySelectorAll('.agn-iga-l').forEach(b => b.classList.toggle('agn-actif', b === bouton));
+    let ext; try { ext = await sdk.Map.getMapExtent(); } catch (e) { ext = null; }
+    const p = x.point;
+    if (p && ext && (p[0] < ext[0] || p[0] > ext[2] || p[1] < ext[1] || p[1] > ext[3])) {
+      await centrerSurZoneVisible({ lon: p[0], lat: p[1] }, 17, 'IGA');
+    }
+    for (let n = 0; n < 8 && gen === selGen; n++) {
+      const ids = [];
+      for (const id of [x.de, x.vers]) {
+        try { if (await sdk.DataModel.Segments.getById({ segmentId: id })) ids.push(id); } catch (e) { /* pas charge */ }
+      }
+      if (gen !== selGen) return;
+      if (ids.length === 2 || (n === 7 && ids.length)) {
+        await poserSelection({ ids, objectType: 'segment' }, 'sélection');
+        return;
+      }
+      await new Promise(r => setTimeout(r, 600));
+    }
+    if (gen === selGen && bouton && !bouton.querySelector('.agn-iga-absent')) {
+      bouton.insertAdjacentHTML('beforeend', '<span class="agn-warn agn-iga-absent">' + tr('Segments de ce virage non chargés : attends la carte, puis reclique.') + '</span>');
+    }
+  }
+
+  /** Le bouton n'existe qu'en France ; ferme, il dit pourquoi. */
+  function majBoutonIga() {
+    if (!ui.btnIga || !ui.zoneIga) return;
+    const france = !!REF.communePartout;
+    ui.zoneIga.style.display = france ? '' : 'none';
+    if (!france && ui.igaInfo && !igaEnCours) ui.igaInfo.innerHTML = '';
+    const servi = (() => { try { return paysServi(); } catch (e) { return false; } })();
+    ui.btnIga.disabled = igaEnCours || !servi;
+    ui.btnIga.title = servi
+      ? 'Contrôle les instructions de guidage (IGA) des virages chargés à l\'écran. Ne porte que sur la vue, pas sur la commune entière. Ne modifie rien.'
+      : 'Zoome sur la zone à contrôler : aucun segment d\'un pays pris en charge n\'est chargé.';
   }
 
   /**
@@ -18758,7 +19277,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
               : '') +
             (s.adr.poiAggloConforme
               ? ' · <span title="Leur point d\'accès donne sur une AUTRE voie que leur adresse : c\'est exactement ce qu\'un POI résidentiel sert à dire. Ils ne sont pas signalés.">' +
-                s.adr.poiAggloConforme + ' à leur place (accès sur une autre voie)</span>'
+                s.adr.poiAggloConforme + ' à leur place (accès sur une autre voie ou une voie privée)</span>'
               : '') +
             (s.adr.poiAggloPhoto
               ? ' · <span title="Ces POI portent une photo : quelqu\'un est venu sur place les poser. Ils restent signalés, mais en fin de liste.">' +
@@ -18776,7 +19295,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     if (!liste.length) {
       ui.results.innerHTML = '<div class="agn-empty">' + (findings.length
         ? 'Aucun écart dans cet onglet — regarde les autres.'
-        : 'Aucun écart détecté.') + '</div>';
+        : s ? 'Aucun écart détecté.' : 'Analyse non lancée.') + '</div>';
       return;
     }
     const nav = el(`<div class="agn-nav">
@@ -19388,6 +19907,15 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
         }, 700);
       } });
     } catch (e) { log('abonnement au déplacement impossible', e); }
+    // Turin, 31/12/2026 : apres un saut de carte, la relecture ci-dessus passe AVANT l'arrivee des segments ;
+    // l'etat restait « inconnu » et les boutons fermes jusqu'au mouvement suivant. On relit quand WME a charge.
+    try {
+      sdk.Events.on({ eventName: 'wme-map-data-loaded', eventHandler: async () => {
+        if (pays.etat !== 'inconnu') return;
+        await lireVue();
+        await evaluerPays();
+      } });
+    } catch (e) { log('abonnement au chargement impossible', e); }
 
     // ⚠️ LES POIGNEES ONT LEUR PROPRE ABONNEMENT, SUR LES DEUX EVENEMENTS.
     // Elles etaient posees dans le gestionnaire ci-dessus, donc replacees
