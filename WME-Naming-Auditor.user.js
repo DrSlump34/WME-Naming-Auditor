@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.63.00
+// @version      2.63.01
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -4216,6 +4216,14 @@
   // ---------------------------------------------------------------------------
   let anciennes = { code: null, liste: [], erreur: null };
 
+  /** Pourquoi le ⚡ s'arrete. Une ancienne commune a souvent deja sa ville sous une autre ecriture : ne pas la doubler. */
+  function motifVilleAbsente(ville) {
+    return anciennes.liste.some(a => a.ville === ville && /\)$/.test(ville))
+      ? 'ville « ' + ville + ' » absente de Waze sous ce nom : ne la crée pas, elle existe peut-être sous une autre ' +
+        'écriture. Signale-la à un Country Manager'
+      : 'commune « ' + ville + ' » absente de Waze : le script ne crée pas de commune. Vérifie ou crée-la à la main, puis relance';
+  }
+
   /** Le meme nom aux accents, tirets et espaces pres ? PURE. */
   function memesLettres(a, b) {
     const l = v => normSansAccent(v).replace(/[^a-z0-9]/g, '');
@@ -4228,6 +4236,13 @@
    */
   function ancienneARenommer(ville, attendue) {
     return !!ville && (memesLettres(ville, attendue) || memesLettres(ville, attendue.replace(/ \([^()]+\)$/, '')));
+  }
+
+  /** La ville du principal, si elle n'est ni la commune, ni un de ses villages, ni une de ses anciennes communes ; sinon ''. */
+  function villeEtrangereInconnue(nam, nomCommune, nomIci) {
+    const v = ((nam.primary && nam.primary.cityName) || '').trim();
+    return v && !memesLettres(v, nomCommune) && !memesLettres(v, nomIci) && !estVillageDe(v, nomCommune) &&
+      !anciennes.liste.some(a => ancienneARenommer(v, a.ville)) ? v : '';
   }
 
   /** Nom Waze d'une ancienne commune : la forme a parentheses, sauf si elle a le nom de la commune. PURE. */
@@ -4288,16 +4303,17 @@
     // Le bord EXTERIEUR (celui de la commune) n'est pas une limite entre deux de ses villes.
     const longe = proches.some(a => partLeLongDeLaLimite(coords, a) >= seuil) &&
                   !(commune && partLeLongDeLaLimite(coords, commune) >= seuil);
-    const deja = normSansAccent(((nam.primary && nam.primary.cityName) || '').trim());
+    // 2.63.01 : « Hellemmes-Lille » sans parenthese est aussi la ville de l'autre cote (audit du 30/12/2026).
+    const villeSeg = ((nam.primary && nam.primary.cityName) || '').trim(), deja = normSansAccent(villeSeg);
     agglo.garder = (longe || part < seuil) && deja !== normSansAccent(ville) &&
-      (deja === normSansAccent(nomCommune) || proches.some(a => normSansAccent(a.ville) === deja));
+      (deja === normSansAccent(nomCommune) || proches.some(a => ancienneARenommer(villeSeg, a.ville)));
     return { ville, part, longe, agglo };
   }
 
   /** « Village (Commune) » de CETTE commune, au format du pays ? PURE (lit REF). */
   function estVillageDe(ville, nomCommune) {
     const m = String(ville || '').trim().match(REF.reVillageDansVille);
-    return !!m && normSansAccent(ville.trim()) === normSansAccent(REF.formatVillage(m[1].trim(), nomCommune));
+    return !!m && memesLettres(ville, REF.formatVillage(m[1].trim(), nomCommune));   // 2.63.01 : tirets et espaces pres
   }
 
   function expectedNaming(nam, agglo, nomCommune, opts) {
@@ -4402,16 +4418,26 @@
       doute = (doute ? doute + ' ; ' : '') + 'numéro d\'autoroute sur un segment qui n\'est pas de type ' +
               'Autoroute : vérifie d\'abord le type';
     }
+    // 2.63.01 (wiki « Autoroutes et voies express ») : un numero D/N/M/T va en ALTERNATIF, le nom reste en principal.
+    // Un numero Axx, lui, prend le principal ; le nom qu'il remplace n'est pas garde (pas de nom historique), mais
+    // s'il ne dit pas « Autoroute », l'editeur verifie : jamais en correction groupee.
+    const nomVoie = nam.primary && nam.primary.name ? noms.find(n => entries.indexOf(n) <= 1 &&
+      (nam.primary.name || '').includes(n.name)) || null : noms[0] || null;
+    if (REF.communePartout && parType && nomAuto && nomVoie && !/^autoroute\b/i.test(nomVoie.name.trim())) {
+      doute = (doute ? doute + ' ; ' : '') + 'le nom de la voie laisse la place au numéro d\'autoroute : vérifie d\'abord';
+    }
     const auto = REF.communePartout
-      ? (parType ? nomAuto || routes[0] || nam.primary : null)
+      ? (parType ? nomAuto || nomVoie || routes[0] || nam.primary : null)
       : nomAuto || (parType ? routes[0] || null : null);
     if (auto) {
-      return {
-        cas: 'A', strict: true, doute,
-        primary: P(auto.name, ''),
-        alts: nam.alts.filter(a => a.name && a.name.trim() !== (auto.name || '').trim())
-                      .map(a => P(a.name, ''))
-      };
+      const alts = nam.alts.filter(a => a.name && a.name.trim() !== (auto.name || '').trim())
+                      .map(a => P(a.name, ''));
+      // « N7 - Avenue Y » scinde : le numero qui ne prend pas le principal va en alternatif, il ne se perd pas.
+      if (REF.communePartout) {
+        nettoyer(nam.primary).filter(e => isRoute(e) && numeroNu(e.name) !== numeroNu(auto.name) &&
+          !alts.some(a => numeroNu(a.name) === numeroNu(e.name))).forEach(e => alts.push(P(e.name, '')));
+      }
+      return { cas: 'A', strict: true, doute, primary: P(auto.name, ''), alts };
     }
 
     if (agglo) {
@@ -4801,6 +4827,12 @@
 
   const fmt = e => (e.name || '‹sans nom›') + ' / ' + (e.cityName || '‹sans ville›');
   const key = e => (e.name || '').trim().toLowerCase() + '|' + (e.cityName || '').trim().toLowerCase();
+
+  /** Le nommage sans ses noms « D12 - Rue X » : la cible les a scindes, les conserver recreerait le format interdit. PURE. */
+  function sansComposites(nam) {
+    const garde = e => !e || !REF.reNomComposite.test(e.name || '') || formatRocade(e.name);
+    return { primary: garde(nam.primary) ? nam.primary : null, alts: (nam.alts || []).filter(garde) };
+  }
 
   /**
    * Conserve, EN ALTERNATIF, les adresses de communes VOISINES que la cible
@@ -6892,6 +6924,10 @@
     [/^communes déléguées et associées non lues : vérifie que ce segment n'est pas dans l'une d'elles$/,
       'comuni delegati e associati non letti: verifica che questo segmento non sia in uno di essi'],
     [/^plusieurs noms de rue — noms alternatifs réels \?$/, 'più nomi di via — nomi alternativi reali?'],
+    [/^le nom de la voie laisse la place au numéro d'autoroute : vérifie d'abord$/,
+      'il nome della strada lascia il posto al numero di autostrada: verifica prima'],
+    [/^giratoire de type Autoroute ou Bretelle : vérifie d'abord le type$/,
+      'rotatoria di tipo Autostrada o Rampa: verifica prima il tipo'],
     [/^village rattaché : aucune ville sur le segment, impossible d'en déduire le nom du village$/,
       'frazione: nessuna città sul segmento, impossibile dedurne il nome della frazione'],
     [/^village rattaché : le segment porte le nom de la commune, pas celui du village — impossible d'en déduire le nom du village$/,
@@ -6901,6 +6937,8 @@
     [/^adressé à « (.+) » — (commune voisine|communes voisines), alors que ce segment est dans (.+)$/,
       (t, a, v, c) => 'indirizzato a « ' + a + ' » — ' + (v === 'commune voisine' ? 'comune vicino' : 'comuni vicini') +
         ', mentre questo segmento è in ' + c],
+    [/^la ville « (.+) » n'est pas dans les communes chargées, et cette voie suit la limite : peut-être la commune voisine d'un autre département, vérifie$/,
+      'la città « $1 » non è tra i comuni caricati e questa strada segue il confine: forse il comune vicino di un\'altra provincia, verifica'],
     [/^longe la limite avec « (.+) » : cette voie dessert les deux communes, garde leurs deux adresses$/,
       'costeggia il confine con « $1 »: questa strada serve entrambi i comuni, conserva i loro due indirizzi'],
     [/^longe la limite avec « (.+) » : cette voie dessert les deux communes, son adresse est conservée en alternatif$/,
@@ -7124,6 +7162,8 @@
     [/^cartouche : la rue n'est pas encore chargée — réessaie$/, 'scudetto: la via non è ancora caricata — riprova'],
     [/^rue « (.+) » introuvable$/, 'via « $1 » introvabile'],
     [/^cartouche de « (.+) » non reporté : pose-le à la main$/, 'scudetto di « $1 » non riportato: applicalo a mano'],
+    [/^ville « (.+) » absente de Waze sous ce nom : ne la crée pas, elle existe peut-être sous une autre écriture\. Signale-la à un Country Manager$/,
+      'città « $1 » assente da Waze con questo nome: non crearla, forse esiste con un\'altra grafia. Segnalala a un Country Manager'],
     [/^commune « (.+) » absente de Waze : le script ne crée pas de commune\. Vérifie ou crée-la à la main, puis relance$/,
       'comune « $1 » assente da Waze: lo script non crea comuni. Verifica o crealo a mano, poi rilancia'],
     [/^ville vide introuvable dans la zone chargée : zoome puis réessaie$/,
@@ -11043,7 +11083,9 @@
     const res = await fetch(chemin + '?' + p.toString(), { credentials: 'same-origin' });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const j = await res.json();
-    if (!j || !j.segments || !j.segments.objects) throw new Error('réponse inattendue');
+    // 2.63.01 : sans les rues ou les villes, tout passerait pour « sans nom ».
+    const vide = k => !j[k] || !j[k].objects;
+    if (!j || vide('segments') || (j.segments.objects.length && (vide('streets') || vide('cities')))) throw new Error('réponse inattendue');
     return j;
   }
 
@@ -11067,7 +11109,16 @@
     // Rang de l'editeur : sert a deduire l'editabilite sans `hasPermissions`,
     // indisponible sur un objet qui n'est pas dans le modele.
     const rang = (() => { try { return _fp().n; } catch (e) { return -1; } })();
-    const segments = (j.segments.objects || []).map(s => ({
+    // 2.63.01 : une rue ou une ville absente des dictionnaires n'est pas « sans nom ». Quelques-unes : segments laisses de
+    // cote, dits au journal. Beaucoup : lecture refusee, l'appelant passe au balayage de la carte.
+    const lisible = s => {
+      const r = rues[s.primaryStreetID];
+      return s.primaryStreetID == null || (!!r && (r.cityID == null || !!villes[r.cityID]));
+    };
+    const tous = j.segments.objects || [], illisibles = tous.filter(s => !lisible(s)).length;
+    if (illisibles > tous.length / 2 || (illisibles > 3 && illisibles > tous.length / 100)) throw new Error('réponse inattendue');
+    if (illisibles) log('⚠️ ' + illisibles + ' segment(s) laissé(s) de côté : rue ou ville absente de la réponse de WME');
+    const segments = tous.filter(lisible).map(s => ({
       id: s.id, roadType: s.roadType, geometry: s.geometry,
       junctionId: s.junctionID != null ? s.junctionID : null,
       lockRank: s.lockRank || 0,
@@ -11456,14 +11507,20 @@
         const va = enAgglo ? REF.villeAgglo(nam, loc.agglo, nomIci)
                            : { ville: '', doute: null };
         // 2.63.00 : a cheval sur la limite, un giratoire peut porter l'une ou l'autre commune.
-        const aCheval = REF.communePartout && loc.partCommune < haut && nam.primary.cityName &&
-                        communeVoisineDeNom(nam.primary.cityName, communes, communeActive.code);
-        const villeG = aCheval ? nam.primary.cityName : va.ville;
+        // 2.63.01 : le long de la limite aussi, et meme si la voisine n'est pas dans les contours charges.
+        const aCheval = REF.communePartout && nam.primary.cityName &&
+                        (loc.partCommune < haut || partLeLongDeLaLimite(coords, communeActive) > 0) &&
+                        (communeVoisineDeNom(nam.primary.cityName, communes, communeActive.code) ||
+                         villeEtrangereInconnue(nam, communeActive.nom, nomIci));
+        // 2.63.01 : type Autoroute ou Bretelle, jamais de ville ; mais un giratoire n'a presque jamais ce type.
+        const typeSansVille = REF.communePartout && (estBretelle || estAutoroute);
+        const villeG = typeSansVille ? '' : aCheval ? nam.primary.cityName : va.ville;
         const ecartsG = verifierGiratoire(nam, villeG).concat(forme);
         if (!ecartsG.length) continue;
         zones.giratoire++;
         findings.push(Object.assign({}, base, {
-          cas: 'GIR', ecarts: ecartsG, special: true, doute: va.doute,
+          cas: 'GIR', ecarts: ecartsG, special: true,
+          doute: typeSansVille ? 'giratoire de type Autoroute ou Bretelle : vérifie d\'abord le type' : va.doute,
           cible: { primary: { name: '', cityName: villeG }, alts: [] }
         }));
         continue;
@@ -11514,6 +11571,7 @@
       // ordinaire (ni giratoire, ni rail/bretelle/rocade) dont le principal est
       // un vrai nom de rue. On note quels cartouches de route il porte en alt.
       //
+      // ANCIENNE REGLE, encore vraie hors commune partout (France : voir 2.63.00 plus bas).
       // ⚠️⚠️ SAUF EN AGGLOMERATION (regle rappelee par l'auteur le 26/07, qui
       // ANNULE le comportement de la v1.92) : « officiellement, en agglo, on ne
       // met AUCUN cartouche sur le nom de rue en principal, peu importe qu'il
@@ -11621,7 +11679,11 @@
       // « d'en face » est LEGITIME, et la cible ne doit pas la jeter.
       // 2.63.00 — commune partout : la longer VRAIMENT. Une rue qui ne fait que toucher la limite est d'ici ; elle
       // garde sa correction, avec un doute (donc jamais en correction groupee).
-      const partMitoyenne = voisines.length ? partLeLongDeLaLimite(coords, communeActive) : 0;
+      // 2.63.01 : la voisine peut manquer aux contours charges (autre departement, autre pays). Une ville INCONNUE d'ici
+      // sur une voie qui suit la limite est donc traitee comme elle : gardee, avec un doute.
+      const villeInconnue = REF.communePartout && !voisines.length ? villeEtrangereInconnue(nam, communeActive.nom, nomIci) : '';
+      const partMitoyenne = voisines.length || villeInconnue ? partLeLongDeLaLimite(coords, communeActive) : 0;
+      if (villeInconnue && partMitoyenne >= haut) etrangeres.push(villeInconnue);
       const longeLaLimite = REF.communePartout ? partMitoyenne >= haut : partMitoyenne > 0;
       const toucheLaLimite = !!REF.communePartout && partMitoyenne > 0 && !longeLaLimite;
       // ⭐ Qui porte le principal ? Voir `decisionPrincipalMitoyen`.
@@ -11640,8 +11702,9 @@
       const cibleDuCote = ea => {
         const e = REF.etatCible(nam, ea ? loc.agglo : null, nomIci,
                                 { autoroute: seg.roadType === REF.typeAutoroute });
-        if (!longeLaLimite) return e;
-        return conserverAdressesVoisines(nam,
+        // 2.63.01 : une autoroute n'a aucune ville, meme en limite.
+        if (!longeLaLimite || (REF.communePartout && e.cas === 'A')) return e;
+        return conserverAdressesVoisines(REF.communePartout ? sansComposites(nam) : nam,
           REF.communePartout ? cibleMitoyenne(nam, e, nomIci, etrangeres) : e, etrangeres);
       };
       // ⚠️⚠️ « Tant qu'on sait pas, on fait comme si on savait pas » (l'auteur, 27/07) — et quand on
@@ -11726,6 +11789,9 @@
           ? 'longe la limite avec « ' + mitoyenVoisine + ' », en agglomération de ce côté-là : ' +
             'c\'est cette commune qui porte le nom principal. Le script ne l\'écrit pas à ta ' +
             'place — vérifie-le et pose-le à la main ; il ne touche pas au principal.'
+          : longeLaLimite && villeInconnue
+          ? 'la ville « ' + villeInconnue + ' » n\'est pas dans les communes chargées, et cette voie suit la limite : ' +
+            'peut-être la commune voisine d\'un autre département, vérifie'
           : longeLaLimite
           ? 'longe la limite avec « ' + etrangeres.join(' », « ') + ' » : cette voie ' +
             (REF.communePartout ? 'dessert les deux communes, garde leurs deux adresses'
@@ -12539,8 +12605,7 @@
       // c'est une anomalie a regler a la main, pas a fabriquer d'office. On
       // refuse donc la correction — le message remonte a l'editeur via le
       // try/catch de `appliquerCorrection`. (Auparavant : `addCity` de repli.)
-      if (!city) throw new Error('commune « ' + nomVille + ' » absente de Waze : ' +
-        'le script ne crée pas de commune. Vérifie ou crée-la à la main, puis relance.');
+      if (!city) throw new Error(motifVilleAbsente(nomVille) + '.');
     } else {
       city = await villeVide();
     }
@@ -13734,8 +13799,7 @@
       if (op.ville) {
         let c = null;
         try { c = await sdk.DataModel.Cities.getCity({ cityName: op.ville }); } catch (e) { c = null; }
-        if (!c) return { motif: 'commune « ' + op.ville + ' » absente de Waze : le script ne crée ' +
-                                'pas de commune. Vérifie ou crée-la à la main, puis relance' };
+        if (!c) return { motif: motifVilleAbsente(op.ville) };
       } else if (op.type === 'alt' && !(await villeVide())) {
         return { motif: 'ville vide introuvable dans la zone chargée : zoome puis réessaie' };
       }
