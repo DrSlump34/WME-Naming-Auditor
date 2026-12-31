@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.64.00
+// @version      2.65.00
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -503,7 +503,7 @@
       p.hidden = !_majEnLigne;
       if (_majEnLigne) p.querySelector('span').textContent = trf('La version {v} est disponible.', { v: _majEnLigne });
     }
-    const b = document.getElementById('agn-maj');
+    const b = dansFenetre('#agn-maj');
     if (!b) return;
     b.style.display = _majEnLigne ? 'flex' : 'none';
     if (_majEnLigne) {
@@ -1821,10 +1821,12 @@
     // ⚠️ Fenetre repliee : sa hauteur ne represente rien (juste l'en-tete). La
     // memoriser la rendait minuscule au demarrage suivant — bug vecu.
     const replie = o.classList.contains('agn-replie');
+    // Detachee : sa place et sa taille dans WME sont celles d'avant, pas celles de l'autre fenetre.
+    const pip = !!ui.fenPip;
     ecrire(STORE_UI, {
-      x: r.left, y: r.top,
-      w: o.offsetWidth,
-      h: replie ? (ui.hAvantRepli || memo.h || 560) : o.offsetHeight,
+      x: pip ? memo.x : r.left, y: pip ? memo.y : r.top,
+      w: pip ? memo.w : o.offsetWidth,
+      h: pip ? memo.h : (replie ? (ui.hAvantRepli || memo.h || 560) : o.offsetHeight),
       ouvert: o.style.display !== 'none', options,
       // uiV 3 : depuis la v1.87 la hauteur est bornee au pied de page de WME.
       // Une hauteur enregistree avant depassait dessus — on ne la reprend pas.
@@ -2734,7 +2736,7 @@
   /** Departements deja tentes dans cette session (succes OU echec) : on ne
    *  relance pas indefiniment un telechargement qui ne passe pas. */
   const depsTentes = new Set();
-  let autoEnCours = false;
+  let autoEnCours = null;      // promesse du chargement en cours : une seconde demande attend la meme (2.65.00)
   /** Un departement en ECHEC n'est pas « tente » pour toujours : il se retente apres ce delai. */
   const DELAI_RETENTE_MS = 60000;
   const depsRetente = new Map();          // code -> instant a partir duquel on peut retenter
@@ -2790,7 +2792,8 @@
    * decochee, si la fenetre est fermee, ou si un chargement tourne deja.
    */
   async function autoChargerDepartement() {
-    if (!options.autoDep || autoEnCours) return;
+    if (autoEnCours) return autoEnCours;
+    if (!options.autoDep) return;
     if (!ui.overlay || ui.overlay.style.display === 'none') return;
     // ⚠️ GARDE-FOU : si le centre de la vue tombe deja dans une commune en
     // base, il n'y a rien a aller chercher — et AUCUNE requete ne part. Sans
@@ -2800,7 +2803,8 @@
       const ext = await sdk.Map.getMapExtent();
       if (ext && ext.length === 4 && communeDuPoint((ext[0] + ext[2]) / 2, (ext[1] + ext[3]) / 2)) return;
     } catch (e) { /* pas d'extent : on tente la detection */ }
-    autoEnCours = true;
+    let fini;
+    autoEnCours = new Promise(r => { fini = r; });
     try {
       const maintenant = Date.now();
       const deps = (await depsDeLaVue()).filter(d => d && !depsTentes.has(d) &&
@@ -2852,7 +2856,7 @@
           '<br>Charge les contours à la main (sélecteur de départements ci-dessus), ' +
           'ou décoche l\'option dans les réglages.</div>';
       }
-    } finally { autoEnCours = false; }
+    } finally { autoEnCours = null; fini(); }
   }
 
   /**
@@ -3506,7 +3510,7 @@
 
   function afficherBandeauErreur(texte) {
     if (!ui.corps) return;
-    let b = document.querySelector('#agn-err-save');
+    let b = dansFenetre('#agn-err-save');
     if (!b) {
       b = el('<div id="agn-err-save"></div>');
       ui.corps.insertBefore(b, ui.corps.firstChild);
@@ -3522,7 +3526,7 @@
     b.scrollIntoView({ block: 'nearest' });
   }
   function cacherBandeauErreur() {
-    const b = document.querySelector('#agn-err-save');
+    const b = dansFenetre('#agn-err-save');
     if (b) b.remove();
   }
 
@@ -3924,7 +3928,7 @@
     bandeauTrace('✏️ <b>Entoure la zone bâtie ' + esc(deLieu(depart ? depart.quoi : communeActive.nom)) + '</b>' +
       ' <span>· celle entre les panneaux d’entrée et de sortie d’agglo — <b>pas</b> la limite de commune</span>' +
       '<span> · clique les sommets, <b>double-clic pour fermer</b> · Échap pour renoncer</span>');
-    if (!etaitReplie) basculerRepli(true);   // ferme aussi le volet (voir basculerRepli)
+    if (!etaitReplie && !ui.fenPip) basculerRepli(true);   // ferme aussi le volet ; detachee, elle ne se replie pas
     else basculerVolet(false);
     try {
       const ring = extractRing(await sdk.Map.drawPolygon());
@@ -5967,6 +5971,16 @@
         '＋ Traccia il centro abitato',
       'Terminer et replier':
         'Chiudi e ripiega',
+      'Passer de WBC à WNA': 'Passare da WBC a WNA',
+      'Numéros': 'Numeri', 'Noms': 'Nomi',
+      'Ouvrir WME BAN Coverage (les numéros) à la même place': 'Apri WME BAN Coverage (i numeri) nello stesso posto',
+      'WME Naming Auditor (les noms), fenêtre affichée': 'WME Naming Auditor (i nomi), finestra visualizzata',
+      'Petite fenêtre (taille d\'origine)': 'Finestra piccola (dimensione originale)',
+      'Agrandir / rétablir la fenêtre': 'Ingrandisci / ripristina la finestra',
+      'Détacher la fenêtre': 'Staccare la finestra',
+      'Détacher dans une fenêtre à part (second écran). Les raccourcis de WME (Ctrl+Z…) n\'y répondent pas.':
+        'Staccare in una finestra separata (secondo schermo). Le scorciatoie di WME (Ctrl+Z…) lì non funzionano.',
+      'Remettre la fenêtre dans WME': 'Riportare la finestra in WME',
       'Réduire':
         'Riduci',
       'Fermer':
@@ -12675,6 +12689,7 @@
       }
       const z = document.getElementById('agn-r-quota');
       if (z) z.textContent = txt;
+      majQuotaTete(q, txt);
     } catch (e) { /* interface pas encore construite */ }
     clearTimeout(minuterieQuota);
     if (!q.reste && !q.bloque && q.libre > Date.now()) {
@@ -13410,7 +13425,7 @@
             <button class="agn-btn" data-i="-1">Annuler</button>
           </div>
         </div>`);
-      document.body.appendChild(boite);
+      docPanneau().body.appendChild(boite);
       // ⚠️ Audit du 25/09/2026 : cette boite vit dans le `body`, hors de la fenetre observee —
       //    elle restait en francais en Italie. Meme remede que la boite des propositions.
       traduireDOM(boite); observerTraduction(boite);
@@ -13534,7 +13549,7 @@
             <button class="agn-btn" data-i="-1">Annuler</button>
           </div>
         </div>`);
-      document.body.appendChild(boite);
+      docPanneau().body.appendChild(boite);
       // ⚠️ Audit du 25/09/2026 : cette boite vit dans le `body`, hors de la fenetre observee —
       //    elle restait en francais en Italie. Meme remede que la boite des propositions.
       traduireDOM(boite); observerTraduction(boite);
@@ -13614,9 +13629,9 @@
   // fin(true) : « J'ai compris » ; fin(false) : ✕, « Annuler », Échap ou clic hors de la bulle.
   // Les touches ne vont pas plus loin que la bulle : ni raccourcis de WME, ni Entrée d'un champ de la fenêtre.
   function afficherRappel(fin) {
-    const ancien = document.getElementById('agn-rappel');
+    const D = docPanneau(), ancien = D.getElementById('agn-rappel');
     if (ancien) ancien.remove();
-    const avant = document.activeElement;
+    const avant = D.activeElement;
     const fond = document.createElement('div');
     fond.id = 'agn-rappel';
     fond.innerHTML =
@@ -13631,7 +13646,7 @@
       if (fini) return;
       fini = true;
       fond.remove();
-      try { if (avant && avant.focus && document.contains(avant)) avant.focus(); } catch (e) { }
+      try { if (avant && avant.focus && D.contains(avant)) avant.focus(); } catch (e) { }
       fin(ok);
     };
     fond.addEventListener('click', ev => {
@@ -13649,12 +13664,12 @@
       if (ev.key === 'Escape') { ev.preventDefault(); fermer(false); return; }
       if (ev.key !== 'Tab') return;
       const btns = [...fond.querySelectorAll('button')];
-      const i = btns.indexOf(document.activeElement);
+      const i = btns.indexOf(D.activeElement);
       const j = ev.shiftKey ? (i <= 0 ? btns.length - 1 : i - 1) : (i < 0 || i === btns.length - 1 ? 0 : i + 1);
       ev.preventDefault();
       btns[j].focus();
     });
-    document.body.appendChild(fond);
+    D.body.appendChild(fond);
     // La bulle elle-même prend le focus : le lecteur d'écran lit titre et texte, et une Entrée tapée
     // dans la foulée n'accepte rien.
     fond.querySelector('.agn-rp').focus();
@@ -14184,7 +14199,7 @@
   /* Onglets : on ne montre JAMAIS les deux familles d'écarts en même temps —
      melangees, la liste devient illisible (demande de l'auteur). */
   #agn-onglets{display:flex;gap:0;flex:0 0 auto;border-bottom:1px solid var(--agn-bord, #cfd8dc);background:var(--agn-fond-doux, #eceff1)}
-  .agn-tab{flex:1;padding:7px 6px;border:none;border-bottom:2px solid transparent;background:none;
+  .agn-tab{flex:1 1 auto;white-space:nowrap;padding:7px 4px;border:none;border-bottom:2px solid transparent;background:none;
     cursor:pointer;font-size:11px;color:var(--agn-gris, #546e7a);font-weight:600}
   .agn-tab:hover{background:#e3eaf0}
   .agn-tab.agn-tab-on{background:#fff;color:var(--agn-bleu-fonce, #1565c0);border-bottom-color:var(--agn-bleu, #1e88e5)}
@@ -14200,8 +14215,31 @@
   /* Le titre cede la place plutot que de pousser les boutons hors de la vue. */
   #agn-tete b{font-size:13px;font-weight:700;flex:0 1 auto;min-width:0;overflow:hidden;
     text-overflow:ellipsis;white-space:nowrap}
-  #agn-tete .agn-v{opacity:.9;font-size:11px;flex:0 0 auto}
-  #agn-tete .agn-sp{flex:1}
+  #agn-tete .agn-v{opacity:.9;font-size:11px;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap}
+  #agn-tete .agn-sp{flex:1 1 0;margin-left:-8px}
+  /* 2.65.00 : les memes boutons que WBC, serres pour tenir a 400 px. Trop etroit : la version, puis le quota s'effacent. */
+  #agn-tete button + button{margin-left:-4px}
+  .agn-tete-quota{flex:0 0 auto;padding:2px 8px;border-radius:10px;background:#fff;color:#0d47a1;font-size:11px;
+    font-weight:700;line-height:16px;white-space:nowrap;cursor:default}
+  .agn-tete-quota.bas{background:#ffb74d;color:#3e2723}
+  .agn-tete-quota.critique{background:#c62828;color:#fff}
+  .agn-tete-quota[hidden],.agn-sw[hidden]{display:none}
+  #agn-main{container:agn-main / inline-size}
+  @container agn-main (max-width:429px){#agn-tete .agn-v{display:none}}
+  @container agn-main (max-width:369px){#agn-tete .agn-tete-quota{display:none} .agn-tab{white-space:normal}}
+  /* « Numéros | Noms » : passe de WBC a WNA (maquette du 31/12/2026). Il prend la place du titre. */
+  .agn-sw{display:inline-flex;flex:0 0 auto;border:1px solid #fff;border-radius:12px;overflow:hidden}
+  #agn-tete .agn-sw button{width:auto;height:20px;margin:0;padding:0 8px;border-radius:0;background:transparent;
+    color:#fff;font:600 11px/20px 'Rubik','Open Sans',sans-serif}
+  #agn-tete .agn-sw button:hover{background:rgba(0,0,0,.2)}
+  #agn-tete .agn-sw button:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+  #agn-tete .agn-sw button[aria-pressed="true"]{background:#fff;color:#0d47a1;cursor:default}
+  #agn-tete.agn-avec-sw > b{display:none}
+  #agn-overlay.agn-detache{position:static;width:auto !important;height:100vh !important;min-width:0;min-height:0;
+    border:0;border-radius:0;box-shadow:none;resize:none !important}
+  #agn-overlay.agn-detache #agn-main{border-radius:0}
+  #agn-overlay.agn-detache #agn-tete{cursor:default}
+  #agn-overlay.agn-detache :is(#agn-reduire,#agn-petite,#agn-taille){display:none}
   #agn-tete button{background:rgba(255,255,255,.18);border:none;color:#fff;cursor:pointer;
     width:24px;height:24px;min-height:0;padding:0;border-radius:50%;font-size:12px;line-height:1;
     display:flex;align-items:center;justify-content:center}
@@ -14841,7 +14879,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
    */
   function placerFenetre(x, y, h) {
     const o = ui.overlay;
-    if (!o) return;
+    if (!o || ui.fenPip) return;
     const z = bornesCarte();
     const larg = o.offsetWidth || 400;
     const hMax = Math.max(240, z.bas - z.haut);
@@ -14927,7 +14965,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
             <button class="agn-btn" id="agn-cg-non">${esc(tr('Annuler'))}</button>
           </div>
         </div>`);
-      document.body.appendChild(boite);
+      docPanneau().body.appendChild(boite);
       rendreDeplacable(boite.querySelector('.agn-modale-in'), boite.querySelector('.agn-modale-t'));
       boite.addEventListener('mousedown', e => e.stopPropagation());
       const fin = ok => { boite.remove(); resolve(ok); };
@@ -14955,20 +14993,21 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     poignee.style.userSelect = 'none';
     poignee.title = 'Glisser pour déplacer cette fenêtre';
     let ox = 0, oy = 0, actif = false;
+    const D = boite.ownerDocument, F = D.defaultView || window;
     const bouger = e => {
       if (!actif) return;
       // Bornage a l'ecran : une boite tiree dehors serait irrecuperable, faute
       // de barre de titre a rattraper.
-      const l = Math.max(4, Math.min(e.clientX - ox, window.innerWidth - boite.offsetWidth - 4));
-      const t = Math.max(4, Math.min(e.clientY - oy, window.innerHeight - boite.offsetHeight - 4));
+      const l = Math.max(4, Math.min(e.clientX - ox, F.innerWidth - boite.offsetWidth - 4));
+      const t = Math.max(4, Math.min(e.clientY - oy, F.innerHeight - boite.offsetHeight - 4));
       boite.style.left = Math.round(l) + 'px';
       boite.style.top = Math.round(t) + 'px';
     };
     const lacher = () => {
       if (!actif) return;
       actif = false;
-      document.removeEventListener('mousemove', bouger);
-      document.removeEventListener('mouseup', lacher);
+      D.removeEventListener('mousemove', bouger);
+      D.removeEventListener('mouseup', lacher);
     };
     poignee.addEventListener('mousedown', e => {
       if (e.button !== 0) return;
@@ -14981,8 +15020,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
       ox = e.clientX - r.left;
       oy = e.clientY - r.top;
       actif = true;
-      document.addEventListener('mousemove', bouger);
-      document.addEventListener('mouseup', lacher);
+      D.addEventListener('mousemove', bouger);
+      D.addEventListener('mouseup', lacher);
       e.preventDefault();
       e.stopPropagation();          // le glissement ne part pas dans la carte
     });
@@ -15030,9 +15069,14 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
       <div id="agn-overlay">
         <div id="agn-main">
         <div id="agn-tete">
-          <span class="agn-tete-ico">${icone(18)}</span><b>${SCRIPT_NAME}</b><span class="agn-v">v${VERSION}</span><span class="agn-sp"></span>
+          <span class="agn-tete-ico">${icone(18)}</span><b>${SCRIPT_NAME}</b>
+          <span id="agn-sw" class="agn-sw" role="group" aria-label="Passer de WBC à WNA" hidden><button type="button" id="agn-sw-num" aria-pressed="false" title="Ouvrir WME BAN Coverage (les numéros) à la même place">Numéros</button><button type="button" id="agn-sw-nom" aria-pressed="true" title="WME Naming Auditor (les noms), fenêtre affichée">Noms</button></span>
+          <span class="agn-v">v${VERSION}</span><span class="agn-sp"></span><span id="agn-tete-quota" class="agn-tete-quota" hidden></span>
           <button id="agn-maj" style="display:none"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8c-.45-.83-.7-1.79-.7-2.8 0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z"/></svg></button>
           <button id="agn-reduire" title="Réduire">–</button>
+          <button id="agn-petite" title="Petite fenêtre (taille d'origine)" aria-label="Petite fenêtre (taille d'origine)"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 1v3.5H1M7.5 1v3.5H11M4.5 11V7.5H1M7.5 11V7.5H11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button id="agn-detacher" style="display:none" aria-pressed="false" title="Détacher dans une fenêtre à part (second écran). Les raccourcis de WME (Ctrl+Z…) n'y répondent pas." aria-label="Détacher la fenêtre"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="4" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 4V2a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+          <button id="agn-taille" title="Agrandir / rétablir la fenêtre" aria-label="Agrandir / rétablir la fenêtre">⤢</button>
           <button id="agn-fermer" title="Fermer">✕</button>
         </div>
         <div id="agn-onglets">
@@ -15266,7 +15310,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
       // `carteDejaDans`). Choisir une commune ou l'on travaille deja ne doit
       // plus rien deplacer.
       const choisie = communeActive;
-      if (choisie) lireVue().then(() => {
+      if (choisie && !ui.sansCadrage) lireVue().then(() => {
         if (communeActive !== choisie || carteDejaDans(choisie.geom)) return;
         const em = empriseDeGeom(choisie.geom);
         if (em) centrerSurZoneVisible(em.centre, zoomPour(2 * em.rx, 2 * em.ry, em.centre.lat), 'choix de la commune ' + choisie.nom);
@@ -15300,13 +15344,21 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
      * qu'on est replie.
      */
     o.querySelector('#agn-reduire').onclick = () => basculerRepli();
+    o.querySelector('#agn-petite').onclick = petiteFenetre;
+    o.querySelector('#agn-taille').onclick = basculerTaille;
+    o.querySelector('#agn-detacher').onclick = () => { if (ui.fenPip) rattacher(); else detacher(); };
+    if (pipDispo()) o.querySelector('#agn-detacher').style.display = '';
+    o.querySelector('#agn-sw-num').onclick = passerAuxNumeros;
+    document.addEventListener('dsl-fenetre', recevoirFenetre);
+    majEntete();
+    setInterval(majEntete, 2000);
 
     // Deplacement par l'en-tete. On coupe la propagation : sans ca, le
     // glissement part dans la carte de WME.
     const tete = o.querySelector('#agn-tete');
     let drag = null;
     tete.addEventListener('mousedown', e => {
-      if (e.target.tagName === 'BUTTON') return;
+      if (e.target.closest('button') || ui.fenPip) return;
       const r = o.getBoundingClientRect();
       drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
       e.preventDefault(); e.stopPropagation();
@@ -15333,7 +15385,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
       // ⚠️ Audit du 25/09/2026 : la poignee native (`resize: both`) n'a pas de bornes. On ramene
       //    la taille a la carte apres coup ; le nouveau reglage retombe dans les bornes, donc
       //    l'observateur ne boucle pas.
-      if (!o.classList.contains('agn-replie')) {
+      if (!o.classList.contains('agn-replie') && !ui.fenPip) {
         const r = o.getBoundingClientRect(), z = bornesCarte();
         if (r.right > z.droite + 1) o.style.width = Math.max(280, z.droite - r.left) + 'px';
         if (r.bottom > z.bas + 1) o.style.height = Math.max(120, z.bas - r.top) + 'px';
@@ -15401,7 +15453,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     if (!o) return;
     const replie = o.classList.contains('agn-replie');
     const veut = force === undefined ? !replie : !!force;
-    if (veut === replie) return;
+    // Detachee, elle garde sa hauteur : repliee, il ne resterait qu'une page blanche.
+    if (veut === replie || (veut && ui.fenPip)) return;
     if (veut) ui.hAvantRepli = o.offsetHeight;      // on la garde sous le coude
     o.classList.toggle('agn-replie', veut);
     ui.corps.style.display = veut ? 'none' : '';
@@ -15445,7 +15498,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
    * de l'ecran.
    */
   function placerVolet() {
-    if (!ui.volet || !ui.volet.classList.contains('agn-volet-ouvert')) return;
+    if (!ui.volet || ui.fenPip || !ui.volet.classList.contains('agn-volet-ouvert')) return;
     const p = positionVolet(ui.overlay.getBoundingClientRect(), bornesCarte(), 300, 8);
     ui.volet.style.left = p.left + 'px';
     ui.volet.style.top = p.top + 'px';
@@ -15663,8 +15716,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
   /** Applique (ou retire) la mise en avant et le bandeau. */
   function majGuidage() {
     if (!ui.overlay) return;
-    document.querySelectorAll('.agn-guide').forEach(n => n.classList.remove('agn-guide'));
-    const bandeau = document.getElementById('agn-guide');
+    dansTout('.agn-guide').forEach(n => n.classList.remove('agn-guide'));
+    const bandeau = dansFenetre('#agn-guide');
     const etape = etapeCourante();
     if (!bandeau) return;
     if (!etape || aideOuverte) { bandeau.className = ''; bandeau.innerHTML = ''; return; }
@@ -15688,10 +15741,10 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     // fin du zonage, le bouton « Terminer » ET le bilan de couverture, parce
     // qu'il faut lire le second avant de cliquer le premier.
     if (g.dansVolet && !voletOuvert && !REF.communePartout) {
-      const chemin = document.getElementById('agn-donnees');
+      const chemin = dansFenetre('#agn-donnees');
       if (chemin) chemin.classList.add('agn-guide');
     } else if (g.cible) {
-      document.querySelectorAll(g.cible).forEach(n => n.classList.add('agn-guide'));
+      dansTout(g.cible).forEach(n => n.classList.add('agn-guide'));
     }
   }
 
@@ -16133,8 +16186,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
    * d'office ferait reapparaitre un bandeau qui n'avait rien a dire.
    */
   function basculerAide(on) {
-    const corps = document.getElementById('agn-corps');
-    const aide = document.getElementById('agn-aide');
+    const corps = dansFenetre('#agn-corps');
+    const aide = dansFenetre('#agn-aide');
     if (!corps || !aide) return;
     aideOuverte = on === undefined ? !aideOuverte : !!on;
     // ⚠️⚠️ L'AIDE EST BATIE UNE SEULE FOIS, ET SON CONTENU DEPEND DU RANG.
@@ -16148,7 +16201,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
       aide.innerHTML = construireAide();
       aide.querySelectorAll('.agn-aide-h').forEach(h => {
         h.onclick = () => {
-          const c = document.getElementById('agn-aide-' + h.dataset.aide);
+          const c = aide.querySelector('#agn-aide-' + h.dataset.aide);
           if (!c) return;
           const ouvert = c.style.display !== 'none';
           c.style.display = ouvert ? 'none' : '';
@@ -16167,7 +16220,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
         delete n.dataset.agnAvant;
       }
     }
-    const btn = document.getElementById('agn-aide-btn');
+    const btn = dansFenetre('#agn-aide-btn');
     if (btn) btn.classList.toggle('agn-tab-on', aideOuverte);
     if (ui.onglets) ui.onglets.forEach(t => { if (aideOuverte) t.classList.remove('agn-tab-on'); });
     if (!aideOuverte) choisirVue(vueCourante);
@@ -16705,13 +16758,190 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     // carte laissait donc le departement visible jamais charge et la liste des
     // communes vide (vecu par l'auteur a Alise-Sainte-Reine, Cote-d'Or). On le
     // relance ici ; il sort sans requete si le centre est deja couvert.
-    autoChargerDepartement().then(rafraichirCommunesDeLaVue).then(replierContoursSelonListe);
+    return autoChargerDepartement().then(rafraichirCommunesDeLaVue).then(replierContoursSelonListe);
   }
 
   function fermerOverlay() {
+    rattacher();
     ui.overlay.style.display = 'none';
     nettoyerCarte();
     saveUI(); majFab();
+  }
+
+  // --- Barre du titre : les memes boutons que WBC (2.65.00, demande de l'auteur du 31/12/2026) -----------
+
+  /** Le document ou vit la fenetre : celui de WME, ou celui de la fenetre detachee. */
+  function docPanneau() { return (ui.overlay && ui.overlay.ownerDocument) || document; }
+  /** Un element de la fenetre, detachee ou non ; sinon dans la page (volet, onglet Scripts). */
+  function dansFenetre(sel) { return (ui.overlay && ui.overlay.querySelector(sel)) || document.querySelector(sel); }
+  function dansTout(sel) {
+    return [...new Set([...document.querySelectorAll(sel), ...(ui.overlay ? ui.overlay.querySelectorAll(sel) : [])])];
+  }
+
+  /** Pastille du quota : orange sous 20 % restants, rouge sous 5 %, l'heure de reprise quand il est plein. */
+  function majQuotaTete(q, txt) {
+    const el = ui.overlay && ui.overlay.querySelector('#agn-tete-quota');
+    if (!el) return;
+    const visible = !!(_ft() && _fv()) && !q.bloque;
+    el.hidden = !visible;
+    if (!visible) return;
+    const niveau = q.reste <= q.max * 0.05 ? ' critique' : q.reste <= q.max * 0.2 ? ' bas' : '';
+    const court = '\u271A\u00a0' + (q.reste || heureCourte(q.libre));
+    if (el.className !== 'agn-tete-quota' + niveau) el.className = 'agn-tete-quota' + niveau;
+    if (el.textContent !== court) el.textContent = court;
+    if (el.title !== txt) { el.title = txt; el.setAttribute('aria-label', txt); }
+  }
+
+  let quotaTeteLu = 0;
+  /** Relit ce qui change sans nous : la presence de WBC, et le quota toutes les 15 s. Fenetre fermee : rien. */
+  function majEntete() {
+    const o = ui.overlay;
+    if (!o) return;
+    // Presence annoncee en France seulement, fenetre fermee ou non : ailleurs, WBC proposerait un passage sans retour.
+    const h = document.documentElement, france = !!REF.communePartout && pays.etat !== 'hors';
+    if (france !== !!h.getAttribute('data-dsl-noms')) { if (france) h.setAttribute('data-dsl-noms', VERSION); else h.removeAttribute('data-dsl-noms'); }
+    if (o.style.display === 'none') return;
+    const avec = france && !!document.documentElement.getAttribute('data-dsl-numeros');
+    const sw = o.querySelector('#agn-sw');
+    if (sw.hidden === avec) { sw.hidden = !avec; o.querySelector('#agn-tete').classList.toggle('agn-avec-sw', avec); }
+    if (Date.now() - quotaTeteLu >= 15000) {
+      quotaTeteLu = Date.now();
+      const q = quotaCourant();
+      majQuotaTete(q, texteQuota(q));
+    }
+  }
+
+  /**
+   * « Numéros » : ouvre WBC a la place de WNA, puis ferme WNA. Les deux scripts ne partagent que le DOM :
+   * l'evenement porte du TEXTE, et WBC repond par `preventDefault`. Sans reponse, WNA reste ouvert.
+   */
+  function passerAuxNumeros() {
+    const o = ui.overlay, d = { ouvrir: 'numeros' };
+    if (communeActive) d.commune = { code: communeActive.code, nom: communeActive.nom };
+    if (!ui.fenPip) {
+      const r = o.getBoundingClientRect();
+      Object.assign(d, { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width),
+                         h: Math.round(o.classList.contains('agn-replie') ? (ui.hAvantRepli || 560) : r.height) });
+    }
+    const pris = !document.dispatchEvent(new CustomEvent('dsl-fenetre', { cancelable: true, detail: JSON.stringify(d) }));
+    if (pris) fermerOverlay(); else log('WBC ne répond pas : la fenêtre reste ouverte');
+  }
+  let suiviNo = 0;
+  function recevoirFenetre(ev) {
+    let d = null;
+    try { d = JSON.parse(ev.detail); } catch (e) { return; }
+    if (!d || d.ouvrir !== 'noms' || !ui.overlay || !REF.communePartout) return;
+    ev.preventDefault();
+    // Les contours du departement peuvent arriver apres l'ouverture : on essaie tout de suite, puis une fois charges,
+    // sauf si l'editeur a choisi une autre commune, referme la fenetre ou refait le passage entre-temps.
+    const code = d.commune && d.commune.code, charge = ouvrirOverlay(), no = ++suiviNo;
+    if (!suivreCommune(code)) {
+      const avant = communeActive;
+      Promise.resolve(charge).then(() => {
+        if (no === suiviNo && ui.overlay.style.display !== 'none' && (!communeActive || communeActive === avant)) suivreCommune(code);
+      });
+    }
+    if ([d.x, d.y, d.w, d.h].every(Number.isFinite)) poserGeometrie(d);
+    quotaTeteLu = 0;
+    majEntete();
+    // Le clavier suit : apres la fermeture de WBC, qui rend le focus a son bouton.
+    setTimeout(() => { try { ui.overlay.querySelector('#agn-sw-nom').focus(); } catch (e) { /* */ } }, 0);
+  }
+
+  /**
+   * Reprend la commune de WBC, sans lancer l'analyse ni bouger la carte. ⚠️ Jamais pendant un travail : les corrections
+   * d'une liste affichee s'appuient sur `communeActive`, la changer dessous ecrirait le nom d'une autre commune.
+   */
+  function suivreCommune(code) {
+    if (typeof code !== 'string' || !REF.communePartout) return true;
+    if (edition || analyseEnCours || findings.length || (communeActive && communeActive.code === code)) return true;
+    const sel = ui.selCommune;
+    if (![...sel.options].some(x => x.value === code)) return false;
+    sel.value = code;
+    ui.sansCadrage = true;
+    try { sel.onchange(); } finally { ui.sansCadrage = false; }
+    return true;
+  }
+
+  /** Pose la fenetre a cette place et cette taille, ramenees dans la carte. */
+  function poserGeometrie(g) {
+    if (ui.fenPip) return;
+    const b = bornerFenetre(g, bornesCarte()), s = ui.overlay.style;
+    s.left = Math.round(b.x) + 'px'; s.top = Math.round(b.y) + 'px';
+    s.width = Math.round(b.w) + 'px'; s.height = Math.round(b.h) + 'px';
+    placerVolet();
+    saveUI();
+  }
+  function petiteFenetre() {
+    basculerRepli(false);
+    const z = bornesCarte();
+    poserGeometrie({ x: z.droite - 400, y: z.haut, w: 400, h: z.bas - z.haut });
+  }
+  function basculerTaille() {
+    basculerRepli(false);
+    const z = bornesCarte(), r = ui.overlay.getBoundingClientRect();
+    if (r.width < z.droite - z.gauche - 4) {
+      ui.geoAvantTaille = { x: r.left, y: r.top, w: r.width, h: r.height };
+      poserGeometrie({ x: z.gauche, y: z.haut, w: z.droite - z.gauche, h: z.bas - z.haut });
+    } else if (ui.geoAvantTaille) poserGeometrie(ui.geoAvantTaille);
+    else petiteFenetre();
+  }
+
+  // Fenetre detachee (Document Picture-in-Picture : Chrome, Edge), reprise de WBC 0.30.16 : la fenetre est DEPLACEE,
+  // ses ecouteurs suivent ; a la fermeture elle revient a sa place.
+  function pipDispo() { return !!(hote.documentPictureInPicture && typeof hote.documentPictureInPicture.requestWindow === 'function'); }
+  function majBoutonDetacher() {
+    const b = ui.overlay.querySelector('#agn-detacher');
+    b.title = tr(ui.fenPip ? 'Remettre la fenêtre dans WME'
+      : 'Détacher dans une fenêtre à part (second écran). Les raccourcis de WME (Ctrl+Z…) n\'y répondent pas.');
+    b.setAttribute('aria-pressed', String(!!ui.fenPip));
+    try { b.focus(); } catch (e) { /* */ }
+  }
+  let pipEnCours = false;
+  async function detacher() {
+    const o = ui.overlay;
+    if (ui.fenPip || pipEnCours || !pipDispo()) return;
+    // Reduite, elle ne mesure que son titre : on demande sa hauteur de travail.
+    const r = o.getBoundingClientRect(), haut = o.classList.contains('agn-replie') ? (ui.hAvantRepli || 560) : r.height;
+    let w;
+    pipEnCours = true;
+    try { w = await hote.documentPictureInPicture.requestWindow({ width: Math.round(r.width) || 400, height: Math.round(haut) || 700 }); }
+    catch (e) { log('fenêtre détachée : ' + e.message); return; }
+    finally { pipEnCours = false; }
+    if (w.closed || o.style.display === 'none') { try { w.close(); } catch (e) { /* */ } return; }
+    basculerRepli(false);
+    if (!edition) basculerVolet(false);        // en edition, il porte « Terminer »
+    saveUI();                                  // sa place dans WME, avant de partir
+    const d = w.document;
+    for (const at of [...document.documentElement.attributes]) { try { d.documentElement.setAttribute(at.name, at.value); } catch (e) { /* */ } }
+    d.body.className = document.body.className;
+    d.body.style.margin = '0';
+    for (const st of document.querySelectorAll('style, link[rel="stylesheet"]')) d.head.appendChild(st.cloneNode(true));
+    d.title = SCRIPT_NAME;
+    ui.repPip = document.createComment('agn-overlay');
+    o.before(ui.repPip);
+    ui.fenPip = w;
+    o.classList.add('agn-detache');
+    d.body.appendChild(o);
+    w.addEventListener('pagehide', () => { if (ui.fenPip === w) rattacher(); }, { once: true });
+    majBoutonDetacher();
+  }
+  function rattacher() {
+    const w = ui.fenPip, o = ui.overlay;
+    if (!w) return;
+    // Une question restee ouverte dans la fenetre detachee partirait avec elle, et l'ecriture qui l'attend resterait
+    // suspendue : on y repond « Annuler », rien n'est ecrit.
+    try {
+      w.document.querySelectorAll('#agn-rappel [data-agn-rp="non"], #agn-cg-non, #agn-modale [data-i="-1"]').forEach(b => b.click());
+    } catch (e) { /* */ }
+    ui.fenPip = null;
+    o.classList.remove('agn-detache');
+    if (ui.repPip && ui.repPip.parentNode) ui.repPip.replaceWith(o); else coucheWna().appendChild(o);
+    ui.repPip = null;
+    const m = lire(STORE_UI, {});
+    placerFenetre(m.x, m.y, m.h);
+    majBoutonDetacher();
+    try { if (!w.closed) w.close(); } catch (e) { /* */ }
   }
 
   /** Fenetre fermee = carte rendue a WME : plus un seul de nos calques. */
@@ -17172,6 +17402,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     cont.appendChild(wrap);
     wrap.querySelector('button').onclick = () => {
       if (ui.overlay.style.display === 'none') ouvrirOverlay(); else fermerOverlay();
+      majEntete();
     };
     // Rangé par DSX-Dock avec les boutons des autres scripts (« ⋯ » si la colonne déborde).
     dsxDock.inscrire(wrap, SCRIPT_ID, SCRIPT_NAME);
@@ -17519,7 +17750,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
    * QUEL polygone l'avait, et on le rend a son equivalent (au suivant si le polygone est parti).
    */
   function memoFocus(racine) {
-    const a = document.activeElement;
+    const a = racine && racine.ownerDocument ? racine.ownerDocument.activeElement : document.activeElement;
     if (!racine || !a || !racine.contains(a)) return null;
     const poly = a.closest && a.closest('.agn-poly');
     const polys = [...racine.querySelectorAll('.agn-poly')];
@@ -18731,7 +18962,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
       if (r.right > gauche && r.left <= gauche + 2) gauche = Math.max(gauche, r.right);
     });
     // --- nos fenetres (a droite en general, mais on ne le suppose pas) ---
-    [ui.overlay, ui.volet].forEach(e => {
+    [ui.fenPip ? null : ui.overlay, ui.volet].forEach(e => {
       if (!estVisible(e)) return;
       const r = e.getBoundingClientRect();
       if (r.bottom < haut || r.top > bas) return;              // pas en travers
@@ -19803,6 +20034,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     const maj = () => {
       document.documentElement.classList.toggle(SOMBRE_CLASSE, themeSombre());
       document.documentElement.classList.toggle(SOMBRE_CLASSE + '-wme', themeWmeSombre());
+      if (ui.fenPip) try { ui.fenPip.document.documentElement.className = document.documentElement.className; } catch (e) { /* fenetre fermee */ }
     };
     maj();
     new MutationObserver(maj).observe(document.documentElement, { attributes: true, attributeFilter: ['wz-theme', 'data-wme-studio-theme', 'data-wme-studio'] });
