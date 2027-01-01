@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.65.00
+// @version      2.66.00
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -5082,6 +5082,8 @@
         '<b>{n}</b> IGA lette nella vista, <b>{e}</b> da verificare.',
       '<b>{n}</b> IGA lue(s), <b>{e}</b> à vérifier, mais WME n\'a pas chargé tous les virages : zoome à 16 ou plus, puis reclique.':
         '<b>{n}</b> IGA lette, <b>{e}</b> da verificare, ma WME non ha caricato tutte le svolte: ingrandisci a 16 o più, poi riclicca.',
+      'cartouche de « {nom} » non reporté':
+        'scudetto di « {nom} » non riportato',
       'Segments de ce virage non chargés : attends la carte, puis reclique.':
         'Segmenti di questa svolta non caricati: attendi la mappa, poi riclicca.',
       'ville de « {nom} » non retirée en alternatif sur {n} segment(s) : retire-la à la main':
@@ -5172,6 +5174,8 @@
         'Luoghi residenziali (RPP) da verificare',
       'POI résidentiel à vérifier':
         'Luogo residenziale da verificare',
+      'Sinon : corrige la commune qui est fausse, celle du POI ou celle du segment.':
+        'Altrimenti: correggi il comune sbagliato, quello del luogo o quello del segmento.',
       'Sélectionne, parmi les segments affichés, ceux qui portent la commune en nom principal. Ne porte que sur ce qui est chargé à l\'écran.':
         'Seleziona, tra i segmenti mostrati, quelli che portano il comune nel nome principale. Riguarda solo ciò che è caricato sullo schermo.',
       'Sélectionne, parmi les segments affichés, ceux dont le nom principal ne porte AUCUNE commune : ancienne règle, ou voies qui n\'en portent jamais (autoroutes, bretelles, voies ferrées). Ne porte que sur ce qui est chargé à l\'écran.':
@@ -5702,7 +5706,7 @@
         'In mancanza di un punto di accesso, il luogo costeggia la via che dichiara — un numero direbbe la stessa cosa.',
       '<b>… accès sur une AUTRE voie</b>':
         '<b>… accesso su un\'ALTRA strada</b>',
-      'La preuve inverse (une voie privée sans nom compte aussi) : le POI est à sa place, il n\'est <b>plus signalé du tout</b> — mais il reste compté dans le bilan.':
+      'La preuve inverse (comptent aussi : une voie privée sans nom, et une rue à cheval sur deux communes quand celle du POI n’est qu’en alternatif) : le POI est à sa place, il n\'est <b>plus signalé du tout</b> — mais il reste compté dans le bilan.':
         'La prova inversa (vale anche una strada privata senza nome): il luogo è al suo posto, <b>non viene più segnalato affatto</b> — ma resta contato nel bilancio.',
       '<b>📷 photo</b>':
         '<b>📷 foto</b>',
@@ -6234,7 +6238,7 @@
         'conversione rifiutata: un solo numero alla volta',
       '{num} : un RPP « {num} {rue} » existe déjà à {d} m — rien n\'a été créé ni retiré ; si c\'est un doublon, supprime le numéro à la main':
         '{num}: un RPP « {num} {rue} » esiste già a {d} m — nulla è stato creato né rimosso; se è un doppione, elimina il numero a mano',
-      'cartouche de « {nom} » non reporté ({motif}) : pose-le à la main':
+      'cartouche de « {nom} » non reporté ({motif}) : pose-le à la main':
         'scudetto di « {nom} » non riportato ({motif}): applicalo a mano',
       'quota insuffisant : cette correction peut poser jusqu\'à {b} édition(s), il en reste {n} dans l\'heure — rien n\'a été écrit':
         'quota insufficiente: questa correzione può fare fino a {b} modifiche, ne restano {n} nell\'ora — nulla è stato scritto',
@@ -6242,7 +6246,7 @@
         'Nulla è stato scritto.',
       'série arrêtée par le quota : {n} report(s) non traité(s)':
         'serie fermata dalla quota: {n} segnalazione/i non trattata/e',
-      'Le quota ne couvre pas tout le groupe : la série s\'arrêtera quand il sera épuisé.':
+      'Le quota ne couvre pas tout le groupe : la série s\'arrêtera quand il sera épuisé.':
         'La quota non copre tutto il gruppo: la serie si fermerà quando sarà esaurita.',
       '(règle du dictionnaire public : à recopier à la main, le ⚡ ne l\'écrit pas)':
         '(regola del dizionario pubblico: da ricopiare a mano, il ⚡ non la scrive)',
@@ -6638,8 +6642,8 @@
         'senza giustificazione',
       "Le numéro est déjà porté par la voie, ou l'entrée donne sur la voie de l'adresse elle-même : le POI n'exprime aucun décalage.":
         "Il numero civico è già posto sulla strada, o l'ingresso dà sulla strada dell'indirizzo stesso: il POI non esprime alcuno scostamento.",
-      "Leur point d'accès donne sur une AUTRE voie que leur adresse : c'est exactement ce qu'un POI résidentiel sert à dire. Ils ne sont pas signalés.":
-        "Il loro punto di accesso dà su un'ALTRA strada rispetto al loro indirizzo: è esattamente ciò che un luogo residenziale serve a dire. Non sono segnalati.",
+      "Un numéro ne dirait pas la même chose : accès sur une autre voie que l'adresse, voie privée sans nom, ou rue à cheval dont le nom principal est à la commune d'en face. Ils ne sont pas signalés.":
+        "Un numero non direbbe la stessa cosa: accesso su una strada diversa da quella dell'indirizzo, oppure strada privata senza nome. Non vengono segnalati.",
       "Ces POI portent une photo : quelqu'un est venu sur place les poser. Ils restent signalés, mais en fin de liste.":
         'Questi POI hanno una foto: qualcuno è venuto sul posto a crearli. Restano segnalati, ma in fondo alla lista.',
       '⚠ Analyse interrompue.':
@@ -6928,6 +6932,8 @@
     [/^(\d+) % dans (.+?)(?: · longe la limite sur (\d+) %)?$/,
       (t, p, c, l) => p + ' % in ' + c + (l ? ' · segue il confine per il ' + l + ' %' : '')],
     [/^à couper au panneau d'entrée d'agglomération \(EB10\)$/, 'da tagliare al cartello di inizio centro abitato (EB10)'],
+    [/^le segment est à « (.+) », ce POI à « (.+) » : communes à vérifier$/,
+      'il segmento è a « $1 », questo luogo a « $2 »: comuni da verificare'],
     [/^à couper sur la limite communale$/, 'da tagliare sul confine comunale'],
     [/^à couper sur la limite de la commune déléguée ou associée$/, 'da tagliare sul confine del comune delegato o associato'],
     [/^à couper là où la voie quitte la limite communale$/, 'da tagliare dove la strada lascia il confine comunale'],
@@ -7142,7 +7148,7 @@
     [/^(\d+) élément\(s\) naturel\(s\) écarté\(s\)$/, '$1 elemento/i naturale/i escluso/i'],
     [/^(\d+) bâti\(s\) sans nom écarté\(s\)$/, '$1 edificio/i senza nome escluso/i'],
     [/^(\d+) sur adresse d'autoroute$/, '$1 su indirizzo autostradale'],
-    [/^(\d+) à leur place \(accès sur une autre voie ou une voie privée\)$/, '$1 al loro posto (accesso su un\'altra strada o una strada privata)'],
+    [/^(\d+) à leur place \(accès sur une autre voie, voie privée ou rue à cheval sur deux communes\)$/, '$1 al loro posto (accesso su un\'altra strada o strada privata)'],
     [/^(\d+) avec photo$/, '$1 con foto'],
     [/^(\d+) seulement$/, 'solo $1']
   ];
@@ -7619,6 +7625,8 @@
       [/^— les corrections proposées rétablissent déjà (.+), et ces segments forment leurs propres reports dans la liste\.$/,
         '— le correzioni proposte ripristinano già $1, e questi segmenti formano le proprie segnalazioni nella lista.'],
       [/^Motif : (.+)$/, (t, m) => 'Motivo: ' + (m === 'inconnu' ? 'sconosciuto' : m)],
+      [/^Si la rue est à cheval sur les deux communes : ajoute « (.+) » en nom alternatif sur le segment, et garde ce POI\. Un numéro porté par le segment prendrait « (.+) », la commune du nom principal\.$/,
+        'Se la via è a cavallo dei due comuni: aggiungi « $1 » come nome alternativo sul segmento, e tieni questo luogo. Un numero posto sul segmento prenderebbe « $2 », il comune del nome principale.'],
       // Un libelle de report (nom de voie, de POI) : seuls ses jetons « ‹sans …› » sont a traduire.
       [/^(?=[\s\S]*‹sans )[\s\S]+$/, t => jetonsIt(t)],
       // ⚠️ EN DERNIER : il reconnait toute suite « N … · N … » du bilan, et rend
@@ -9606,6 +9614,40 @@
       .map(e => (e && e.name || '').trim()).filter(Boolean);
   }
 
+  /**
+   * Rue a cheval sur deux communes (2.66.00, signale le 01/01/2027, Route Nationale a Bourghelles / Bachy) : l'adresse
+   * « rue / ville » n'est portee qu'en ALTERNATIF, le principal etant a la commune d'en face. Un numero prend la commune du
+   * nom principal : pose la, il dirait la mauvaise ville. PURE. Ville inconnue d'un cote ou de l'autre ⇒ false.
+   */
+  function adresseEnAlternatifSeulement(nam, rue, ville) {
+    const v = String(ville || '').trim(), vp = villePrincipale(nam);
+    if (!rue || !v || !vp || memeCommune(v, vp)) return false;
+    // Anciennes communes non lues : « Village (Commune) » et « Commune » sont PEUT-ETRE la meme. A l'editeur de trancher.
+    if (anciennes.erreur && (estVillageDe(v, vp) || estVillageDe(vp, v))) return false;
+    return (nam.alts || []).some(a => a && normSansAccent((a.name || '').trim()) === normSansAccent(rue.trim()) &&
+      memeCommune(a.cityName, v));
+  }
+  const villePrincipale = nam => String((nam && nam.primary && nam.primary.cityName) || '').trim();
+
+  /**
+   * Deux villes de la MEME commune ? « Village (Commune) » en est une partie : un RPP de « Bourghelles » sur une rue a « Le Calvaire
+   * (Bourghelles) » n'est pas dans la commune d'en face (audit du 01/01/2027). Une deleguee ou associee, « Lomme (Lille) », reste
+   * une ville a elle seule. Deux villages ne se rapprochent que dans la commune controlee : « X (Sarthe) » et « Y (Sarthe) » sont
+   * deux communes. Ville vide ⇒ false. Liste des anciennes communes non lue : on ne sait pas laquelle est un village ⇒ false.
+   */
+  function memeCommune(a, b) {
+    const x = String(a || '').trim(), y = String(b || '').trim();
+    if (!x || !y) return false;
+    if (memesLettres(x, y)) return true;
+    if (anciennes.erreur) return false;
+    const ici = (communeActive && communeActive.nom) || '';
+    // Une commune nouvelle a souvent une deleguee a son propre nom (Annecy) : celle-la EST la commune.
+    const autres = anciennes.liste.filter(d => !memesLettres(d.ville, ici)), ancienne = (v, d) => ancienneARenommer(v, d.ville);
+    if (autres.some(d => ancienne(x, d) && ancienne(y, d))) return true;      // « Seynod » et « Seynod (Annecy) »
+    if (autres.some(d => ancienne(x, d) || ancienne(y, d))) return false;
+    return estVillageDe(x, y) || estVillageDe(y, x) || (!!ici && estVillageDe(x, ici) && estVillageDe(y, ici));
+  }
+
   /** Deux jeux de noms designent-ils la meme voie ? (un nom commun suffit) */
   const memeVoie = (a, b) => (a || []).some(x => (b || []).includes(x));
 
@@ -9623,14 +9665,16 @@
   /**
    * Un numero identique est-il DEJA pose sur la meme rue, a portee du POI ?
    * Rend `{ numero, dist }`, ou null. `index` est la table « rue|numero » des
-   * numeros lus (voir `analyserAdresses`).
+   * numeros lus (voir `analyserAdresses`). Le meme numero sur un segment d'une AUTRE commune (`h.nam`)
+   * est une autre adresse, pas un doublon, que l'alternatif existe ou manque : on ne dit pas « supprime ce POI ».
    */
-  function doublonDeNumero(rue, numero, point, index) {
+  function doublonDeNumero(rue, numero, point, index, ville) {
     if (!index || !rue || numero == null || String(numero).trim() === '' || !point) return null;
     const liste = index.get(cleNumeroRue(rue, numero));
     if (!liste || !liste.length) return null;
     let best = null;
     for (const h of liste) {
+      if (ville && villePrincipale(h.nam) && !memeCommune(ville, villePrincipale(h.nam))) continue;
       const d = distanceM(point, h.p);
       if (d <= RPP_DOUBLON_M && (!best || d < best.dist)) best = { numero: h.numero, dist: d };
     }
@@ -9700,7 +9744,7 @@
       if (d > RPP_PORTEE_VOIE_M) continue;
       let nam = null; try { nam = readNaming(s); } catch (e) { /* segment hors modele */ }
       const noms = nomsDeVoie(nam);
-      candidats.push({ d, noms, priveeSansNom: !!nam && !noms.length && s.roadType === 17 });   // non lu n'est pas « sans nom »
+      candidats.push({ d, nam, noms, priveeSansNom: !!nam && !noms.length && s.roadType === 17 });   // non lu n'est pas « sans nom »
     }
     if (!candidats.length) return { noms: [], dist: Infinity, distAutreVoie: Infinity };
     candidats.sort((a, b) => a.d - b.d);
@@ -9708,7 +9752,7 @@
     const autre = candidats.find(c => !memeVoie(best.noms, c.noms));
     // 2.64.00 : devant une voie privee sans nom, les troncons sans nom voisins (la meme allee) ne sont pas une « autre voie ».
     const nommee = best.priveeSansNom ? candidats.find(c => c.noms.length) : null;
-    return { noms: best.noms, dist: best.d, distAutreVoie: autre ? autre.d : Infinity,
+    return { nam: best.nam, noms: best.noms, dist: best.d, distAutreVoie: autre ? autre.d : Infinity,
              priveeSansNom: best.priveeSansNom, distVoieNommee: nommee ? nommee.d : Infinity };
   }
 
@@ -9717,7 +9761,7 @@
    *
    * Entrees deja mesurees par l'appelant (la fonction est PURE, donc eprouvable
    * sans carte) :
-   *   - `rue`      : nom de la rue de l'adresse du POI ;
+   *   - `rue`, `ville` : rue et commune de l'adresse du POI ;
    *   - `voieAcces`: `voieLaPlusProche` autour du POINT D'ACCES, ou null ;
    *   - `voiePos`  : `voieLaPlusProche` autour de la position du POI ;
    *   - `doublon`  : `{ numero, dist }` si un numero identique est deja pose sur
@@ -9732,7 +9776,7 @@
    *   'trancher' — rien de mesurable ne permet de conclure : c'est le report
    *                historique, celui ou les deux reponses sont bonnes.
    */
-  function verdictRppAgglo({ rue, voieAcces, voiePos, doublon, photo }) {
+  function verdictRppAgglo({ rue, ville, voieAcces, voiePos, doublon, photo }) {
     const fin = (verdict, raison, source) => ({ verdict, raison, source, photo: !!photo });
     // 1. Le doublon ne se discute pas : la meme adresse existe deja deux fois.
     if (doublon) {
@@ -9751,6 +9795,14 @@
       if (isFinite(base.distAutreVoie) && base.distAutreVoie - base.dist < RPP_MARGE_VOIE_M) {
         return fin('trancher', null, null);
       }
+      if (adresseEnAlternatifSeulement(base.nam, rue, ville)) {
+        return fin('conforme', 'rue à cheval sur deux communes : un numéro prendrait « ' + base.nam.primary.cityName +
+          ' », la commune du nom principal, et non « ' + ville + ' »', source);
+      }
+      // Meme voie, autre commune, et rien en alternatif (n° 40, Route Nationale, Bachy / Bourghelles) : soit l'alternatif manque,
+      // soit la commune du POI est fausse. Le numero prendrait celle du segment : on ne dit jamais « injustifie ».
+      const vp = villePrincipale(base.nam);
+      if (ville && vp && !memeCommune(vp, ville)) return Object.assign(fin('trancher', null, null), { autreCommune: vp });
       return fin('ecart', voieAcces
         ? 'le point d\'accès donne sur « ' + rue + ' », c\'est-à-dire sur la voie de ' +
           'l\'adresse elle-même : rien ne justifie un POI'
@@ -10802,7 +10854,7 @@
         if (!stats.hnIndex) continue;
         const cle = cleNumeroRue(nom, hn.number);
         if (!stats.hnIndex.has(cle)) stats.hnIndex.set(cle, []);
-        stats.hnIndex.get(cle).push({ p, numero: hn.number });
+        stats.hnIndex.get(cle).push({ p, numero: hn.number, nam });
       }
     }
 
@@ -11007,9 +11059,10 @@
         const aUnAcces = acces.point && (acces.source === 'accès principal' || acces.source === 'point d\'accès');
         const verdict = verdictRppAgglo({
           rue: rueNom,
+          ville: REF.communePartout ? villeNom : '',       // ailleurs, un principal sans ville est normal : rien ne change
           voieAcces: aUnAcces ? voieLaPlusProche(acces.point[0], acces.point[1], segs) : null,
           voiePos: voieLaPlusProche(p[0], p[1], segs),
-          doublon: doublonDeNumero(rueNom, num, p, stats.hnIndex),
+          doublon: doublonDeNumero(rueNom, num, p, stats.hnIndex, REF.communePartout ? villeNom : ''),
           photo: (v.images || []).length > 0
         });
         // Le point d'acces PROUVE le decalage : le POI est a sa place. On ne le
@@ -11051,6 +11104,7 @@
                      avant: num ? 'n° ' + num + ' porté par un POI résidentiel' : 'POI résidentiel sans numéro',
                      apres: ecart
                        ? 'le numéro doit être porté par le segment (à faire à la main)'
+                       : verdict.autreCommune ? 'le segment est à « ' + verdict.autreCommune + ' », ce POI à « ' + villeNom + ' » : communes à vérifier'
                        : 'à trancher : numéro porté par le segment, ou entrée sur une autre voie' }],
           // ⚠️ Le sens POI → numero n'est pas automatise, et ce n'est pas une
           // limite du SDK (`addHouseNumber` et `deleteVenue` existent) : le
@@ -11060,7 +11114,11 @@
           aideTitre: ecart
             ? 'Pourquoi ce POI n\'a pas lieu d\'être'
             : 'Deux issues possibles — c\'est le terrain qui tranche',
-          aide: ecart
+          aide: verdict.autreCommune
+            ? [ 'Si la rue est à cheval sur les deux communes : ajoute « ' + rueNom + ' / ' + villeNom + ' » en nom alternatif sur le segment, et garde ce POI. ' +
+                  'Un numéro porté par le segment prendrait « ' + verdict.autreCommune + ' », la commune du nom principal.',
+                'Sinon : corrige la commune qui est fausse, celle du POI ou celle du segment.' ]
+            : ecart
             ? [ (verdict.raison || '') + (verdict.source ? ' (constaté sur : ' + verdict.source + ')' : '') + '.',
                 'Sélectionne la voie, ouvre « Ajouter des numéros de rue », pose' +
                   (num ? ' le n° ' + num : ' le numéro') + ' du bon côté, vérifie qu\'il tombe ' +
@@ -11986,8 +12044,13 @@
       // Pour le controle inverse (`cartouchesDebordants`) : tous les numeros en alternatif, qu'ils
       // aient ou non leur ecusson. Un ecusson manquant sur l'alternatif est signale a part.
       const numeros = nam.alts.filter(estNumero).map(a => numeroNu(a.name));
+      // 2.66.00 (Mike_2985) : « D12 / Commune » en alternatif. Seule la commune du PRINCIPAL est visee : celle d'en face,
+      // sur une voie a cheval, est une vraie seconde adresse. Un numero communal garde sa commune.
+      const altVilles = !REF.communePartout || !p.cityName ? [] : nam.alts
+        .filter(a => estNumero(a) && !isCommunale(a) && !REF.reAutoroute.test(a.name.trim()) && a.cityName === p.cityName)
+        .map(a => ({ nom: a.name, ville: a.cityName }));
       g.segs.push({ segId: seg.id, geom: seg.geometry, centre: base.centre,
-                    editable: base.editable, roadType: seg.roadType, shields, numeros });
+                    editable: base.editable, roadType: seg.roadType, shields, numeros, altVilles });
     }
 
     /**
@@ -12012,6 +12075,14 @@
         if (new Set(inter).size !== 1) continue;      // aucun commun, ou plusieurs ⇒ on s'abstient
         const sh = g.segs[0].shields.find(x => x.key === inter[0]);
         const editables = g.segs.map(s => s.editable);
+        // La ville du meme numero part avec le cartouche, jamais signalee seule (voir `diffNaming`).
+        const retraits = new Map();
+        for (const s of g.segs) for (const a of s.altVilles) {
+          if (numeroNu(a.nom) !== numeroNu(sh.name)) continue;
+          const k = a.nom + '|' + a.ville;
+          if (!retraits.has(k)) retraits.set(k, { nom: a.nom, ville: a.ville, segs: [] });
+          retraits.get(k).segs.push(s.segId);
+        }
         out.push({
           cas: 'CART', seulementCartouche: true, roadType: g.segs[0].roadType,
           libelle: fmt({ name: g.name, cityName: g.city }),
@@ -12024,7 +12095,9 @@
           cartouche: { streetId: g.streetId, signText: sh.signText, signType: sh.signType },
           ecarts: [{ champ: 'cartouche (principal)',
                      avant: g.name + ' sans cartouche',
-                     apres: 'poser le cartouche ' + sh.signText + ' sur le nom principal' }],
+                     apres: 'poser le cartouche ' + sh.signText + ' sur le nom principal' }]
+            .concat([...retraits.values()].map(a => ({ champ: 'ville en alternatif',
+              avant: fmt({ name: a.nom, cityName: a.ville }), apres: fmt({ name: a.nom, cityName: '' }), retrait: a }))),
           doute: 's\'applique à toute la voie « ' + g.name + ' » (' + g.segs.length +
                  ' segment' + (g.segs.length > 1 ? 's' : '') + ') : le cartouche est porté par la rue, pas par un segment'
         });
@@ -12890,6 +12963,10 @@
    */
   function planDeCorrection(f) {
     if (f.traite) return null;
+    // Retire la ville d'un numero en alternatif. Toujours AVEC une autre ecriture : ce n'est jamais une correction a lui seul.
+    const retraitsDeVille = ecarts => (ecarts || []).filter(e => e.champ === 'ville en alternatif' && e.retrait)
+      .map(e => Object.assign({ type: 'alt', nom: e.retrait.nom, ville: '', remplace: e.retrait.ville },
+        e.retrait.segs ? { segs: e.retrait.segs } : {}));
     // --- POI : appliquer l'adresse PROPOSEE (v2.19) --------------------------
     // ⚠️⚠️ Seul cas ou l'onglet POI ecrit quelque chose. La doctrine de la v2.15
     // (« c'est un audit, aucune correction automatique ») tenait a ce qu'on
@@ -12936,7 +13013,7 @@
       // avant, on ne refusait que si TOUS l'etaient, et l'ecusson gagnait les verrouilles aussi.
       if (f.verrouilles) return null;
       return [{ type: 'cartouchePrincipal', streetId: f.cartouche.streetId,
-                signText: f.cartouche.signText, signType: f.cartouche.signType }];
+                signText: f.cartouche.signText, signType: f.cartouche.signType }].concat(retraitsDeVille(f.ecarts));
     }
     if (!f.cible) return null;
     const ops = [];
@@ -13007,10 +13084,7 @@
       if (!nom || nom === '‹sans nom›') continue;
       ops.push({ type: 'alt', nom, ville: ville === '‹sans ville›' ? '' : ville });
     }
-    // Seulement avec une autre ecriture : un retrait n'est jamais une correction a lui seul.
-    if (ops.length) {
-      for (const e of cur) if (e.champ === 'ville en alternatif' && e.retrait) ops.push({ type: 'alt', nom: e.retrait.nom, ville: '', remplace: e.retrait.ville });
-    }
+    if (ops.length) ops.push(...retraitsDeVille(cur));
     // Doublons eventuels
     const vus = new Set();
     const propres = ops.filter(o => {
@@ -13098,9 +13172,11 @@
    * L'ecusson peut-il se poser sur cette rue ? Il vit sur la STREET : il gagne TOUS les segments
    * qui la portent. Un seul segment charge hors des droits de l'editeur ⇒ refus. Rend le motif du
    * refus, ou null. (2.52.00, audit doctrine axe 4.)
+   * `aVenir` : segments qui vont recevoir la rue. Une rue creee a l'instant, ou qu'aucun segment charge ne porte, n'est pas un refus.
+   * Seuls les segments CHARGES sont vus : un porteur verrouille hors de la vue passe inapercu.
    */
-  async function rueHorsDroits(streetId) {
-    const ids = await segmentsPortantLaRue(streetId);
+  async function rueHorsDroits(streetId, aVenir) {
+    const portes = await segmentsPortantLaRue(streetId), ids = portes && [...new Set(portes.concat(aVenir || []))];
     if (ids == null) return tr('cartouche refusé : les segments de la rue ne peuvent pas être lus');
     if (!ids.length) return tr('cartouche refusé : aucun segment de la rue n\'est chargé — zoome sur la voie puis réessaie');
     const hors = [];
@@ -13797,7 +13873,8 @@
         return { ok: false, motif: e.message || String(e) };
       }
     }
-    const tous = f.segIds || [f.segId];
+    const tous = segmentsVises(f, plan);
+    const traceDe = id => (f.geoms || [f.geom])[(f.segIds || [f.segId]).indexOf(id)];
     let absents = [];
     let ids = await segmentsEditables(tous, absents);
     // ⚠️ Meme regle que pour les numeros (v1.85) : l'eclair CADRE d'abord.
@@ -13836,7 +13913,7 @@
      */
     const vueSuivante = async () => {
       const cible = restants[0];
-      const pts = sommetsDe((f.geoms || [f.geom])[tous.indexOf(cible)]);
+      const pts = sommetsDe(traceDe(cible));
       let abs = restants, ok = [];
       if (pts.length) {
         if (progEnCours) progEnCours.sous(trf('vue suivante, {n} segment(s) à charger…', { n: restants.length }));
@@ -13865,7 +13942,7 @@
       const absente = prep;                    // le motif a rendre si rien n'y fait, quoi qu'il arrive en elargissant
       const zoom = await zoomActuel();
       if (zoom == null || zoom <= 15) return absente;
-      const pts = sommetsDe((f.geoms || [f.geom])[tous.indexOf(ids[0])]);
+      const pts = sommetsDe(traceDe(ids[0]));
       if (!pts.length) return prep;
       const m = pts[Math.floor(pts.length / 2)];
       for (const z of [16, 15]) {
@@ -13976,6 +14053,33 @@
           if (!rue) throw new Error('rue « ' + op.nom + ' » introuvable');
           // Une rue creee est un objet de plus : elle compte, et se retrouve par l'alternatif.
           if (info.cree) autres.push({ o: 'r', id: rue.id, x: { seg: faits[0], alts: [{ nom: op.nom, ville: op.ville || '' }] } });
+          // Le cartouche ne suit pas tout seul : voir `cartoucheAReprendre`.
+          // On ne touche a rien si la rue en porte deja un — elle est PARTAGEE,
+          // et l'ecraser deborderait sur tous les segments qui l'utilisent.
+          // ⚠️ A8 : la source se cherche dans les nommages lus AVANT toute ecriture. Relus ici,
+          //    ils avaient deja perdu le principal « D26 » qui portait l'ecusson, remplace par le
+          //    nom de rue une op plus tot — et le numero arrivait en alternatif tout nu.
+          const reporterCartouche = async () => {
+            if (await cartoucheDeStreet(rue.id)) return true;
+            const src = cartoucheAReprendre(op.nom, nomsAvant);
+            // Nommages illisibles : on ne sait pas s'il y avait un ecusson, donc on n'echange pas l'alternatif.
+            if (!src) return !(op.remplace && nomsAvant.includes(null));
+            if (refusCartouche.has(String(rue.id))) return false;
+            // ⚠️ 2.52.00 (audit doctrine, axe 4) : la rue de l'alternatif est PARTAGEE elle aussi ;
+            //    un segment qui la porte hors des droits de l'editeur ⇒ l'ecusson n'est pas reporte.
+            const horsDroits = await rueHorsDroits(rue.id, op.remplace ? faits : null);
+            const ec = horsDroits ? null : await ecrireCartouche(rue.id, src.signText, src.signType);
+            if (ec && ec.ok) { autres.push({ o: 'c', id: rue.id, x: { rue: rue.id, sign: src.signText } }); return true; }
+            refusCartouche.add(String(rue.id));
+            if (op.remplace) avertissements.push(horsDroits || (ec && ec.motif) || trf('cartouche de « {nom} » non reporté', { nom: op.nom }));
+            else avertissements.push(horsDroits
+              ? trf('cartouche de « {nom} » non reporté ({motif}) : pose-le à la main', { nom: op.nom, motif: horsDroits })
+              : 'cartouche de « ' + op.nom + ' » non reporté : pose-le à la main');
+            return false;
+          };
+          // Retrait de ville : l'ecusson D'ABORD. S'il ne peut pas suivre, l'alternatif reste tel quel, avec le sien : on ne
+          // l'echange pas contre un numero nu (audit du 01/01/2027).
+          if (op.remplace && !(await reporterCartouche())) { nonRetiree(faits.length); continue; }
           if (op.remplace) {
             const poses = [];
             let rates = 0;
@@ -13987,28 +14091,7 @@
           else await sdk.DataModel.Segments.addAlternateStreet({ segmentIds: ids, streetId: rue.id });
           ecrits++;
           faits.forEach(id => editionSeg(id).alts.push({ nom: op.nom, ville: op.ville || '' }));
-          // Le cartouche ne suit pas tout seul : voir `cartoucheAReprendre`.
-          // On ne touche a rien si la rue en porte deja un — elle est PARTAGEE,
-          // et l'ecraser deborderait sur tous les segments qui l'utilisent.
-          // ⚠️ A8 : la source se cherche dans les nommages lus AVANT toute ecriture. Relus ici,
-          //    ils avaient deja perdu le principal « D26 » qui portait l'ecusson, remplace par le
-          //    nom de rue une op plus tot — et le numero arrivait en alternatif tout nu.
-          if (!(await cartoucheDeStreet(rue.id))) {
-            const src = refusCartouche.has(String(rue.id)) ? null : cartoucheAReprendre(op.nom, nomsAvant);
-            // ⚠️ 2.52.00 (audit doctrine, axe 4) : la rue de l'alternatif est PARTAGEE elle aussi ;
-            //    un segment qui la porte hors des droits de l'editeur ⇒ l'ecusson n'est pas reporte.
-            const horsDroits = src ? await rueHorsDroits(rue.id) : null;
-            const ec = (src && !horsDroits) ? await ecrireCartouche(rue.id, src.signText, src.signType) : null;
-            if (src && horsDroits) {
-              refusCartouche.add(String(rue.id));
-              avertissements.push(trf('cartouche de « {nom} » non reporté ({motif}) : pose-le à la main', { nom: op.nom, motif: horsDroits }));
-            } else if (src && !ec.ok) {
-              refusCartouche.add(String(rue.id));
-              avertissements.push('cartouche de « ' + op.nom + ' » non reporté : pose-le à la main');
-            } else if (src) {
-              autres.push({ o: 'c', id: rue.id, x: { rue: rue.id, sign: src.signText } });
-            }
-          }
+          if (!op.remplace) await reporterCartouche();
         }
       }
       faits += ids.length;
@@ -14042,7 +14125,7 @@
       if (nonCharges) {
         avertissements.push(nonCharges + ' segment(s) non chargé(s) par WME, laissé(s) de côté : enregistre, puis relance l\'analyse pour les retrouver');
       }
-      return { ok: true, nb: faits, ops: plan.length, bloques, nonCharges,
+      return { ok: true, nb: plan.some(o => o.type === 'cartouchePrincipal') ? Math.max(faits, nbSegmentsAnnonces(f, plan)) : faits, ops: plan.length, bloques, nonCharges,
                partiel: avertissements.length > 0, avertissement: avertissements.join(' · ') };
     } catch (e) {
       log('correction impossible', e);
@@ -14059,6 +14142,28 @@
   }
 
   /**
+   * Les segments qu'un plan touche. Un cartouche se pose sur la RUE : avec lui, seuls les segments dont la ville part de
+   * l'alternatif (`segs`) sont a charger et a compter, pas toute la voie (audit du 01/01/2027). PURE.
+   */
+  function segmentsVises(f, plan) {
+    const tous = f.segIds || [f.segId], parSeg = plan.filter(o => o.type === 'principal' || o.type === 'alt');
+    if (!parSeg.length || parSeg.some(o => !o.segs)) return tous;
+    return tous.filter(id => parSeg.some(o => o.segs.includes(id)));
+  }
+
+  /** Combien de ces segments sont vraiment ecrits : les verrouilles comptes parmi les VISES, pas sur toute la voie. PURE. */
+  function nbSegmentsEcrits(f, plan) {
+    const tous = f.segIds || [f.segId], vises = plan ? segmentsVises(f, plan) : tous;
+    if (vises.length === tous.length) return Math.max(0, (f.segIds ? vises.length : f.nb || 1) - (f.verrouilles || 0));
+    return vises.filter(id => !f.editables || f.editables[tous.indexOf(id)] !== false).length;
+  }
+
+  /** Le nombre ANNONCE a l'editeur : un cartouche sur le nom principal touche toute la voie, meme si la ville ne part que d'un segment. PURE. */
+  function nbSegmentsAnnonces(f, plan) {
+    return (plan || []).some(o => o.type === 'cartouchePrincipal') ? Math.max(0, (f.nb || 1) - (f.verrouilles || 0)) : nbSegmentsEcrits(f, plan);
+  }
+
+  /**
    * Combien d'editions une correction peut poser AU PLUS (2.52.00) : on la refuse si elle ne
    * tient pas entiere dans le quota. Segments du report, plus, par alternatif, la rue qui peut
    * etre creee et l'ecusson qui peut etre reporte ; un cartouche principal = sa rue ; l'adresse
@@ -14070,7 +14175,7 @@
     if (f.adresse) return 2;
     let n = 0;
     if (plan.some(o => o.type === 'principal' || o.type === 'alt')) {
-      n += Math.max(1, (f.segIds || [f.segId]).length - (f.verrouilles || 0));
+      n += Math.max(1, nbSegmentsEcrits(f, plan));
     }
     n += plan.filter(o => o.type === 'cartouchePrincipal').length;
     n += 2 * plan.filter(o => o.type === 'alt').length;
@@ -14941,7 +15046,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
   function confirmerGroupe(aFaire, o) {
     return new Promise(resolve => {
       const lignes = aFaire.map(f => {
-        const touches = Math.max(0, (f.nb || 1) - (f.verrouilles || 0));
+        const touches = nbSegmentsAnnonces(f, planDeCorrection(f));
         const qui = f.nb > 1 ? trf('{s} segment(s)', { s: touches }) : '#' + esc(String(f.segId));
         const verrou = f.verrouilles
           ? ' · <span class="agn-lock">🔒 ' + trf('{k} segment(s) verrouillé(s) au-dessus de ton niveau : non touché(s)', { k: f.verrouilles }) + '</span>' : '';
@@ -16030,7 +16135,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
           <tr><td><b>… doublon</b></td><td>Le même numéro est déjà posé sur la même rue, tout près : le POI fait double emploi.</td></tr>
           <tr><td><b>… accès sur sa propre voie</b></td><td>Le point d'accès du POI donne sur la voie de son adresse : il n'exprime aucun décalage.</td></tr>
           <tr><td><b>… le long de sa rue</b></td><td>Faute de point d'accès, le POI longe la rue qu'il déclare — un numéro dirait la même chose.</td></tr>
-          <tr><td><b>… accès sur une AUTRE voie</b></td><td>La preuve inverse (une voie privée sans nom compte aussi) : le POI est à sa place, il n'est <b>plus signalé du tout</b> — mais il reste compté dans le bilan.</td></tr>
+          <tr><td><b>… accès sur une AUTRE voie</b></td><td>La preuve inverse (comptent aussi : une voie privée sans nom, et une rue à cheval sur deux communes quand celle du POI n’est qu’en alternatif) : le POI est à sa place, il n'est <b>plus signalé du tout</b> — mais il reste compté dans le bilan.</td></tr>
           <tr><td><b>📷 photo</b></td><td>Un RPP photographié a été posé par quelqu'un venu sur place. Il reste signalé, <b>en fin de liste</b>, avec la mention : regarde-le de près avant de le supprimer.</td></tr>
         </table>
         <p><b>📏 Une mesure, et pas une règle.</b> Un contrôle <b>décoché par défaut</b> compte les
@@ -19507,8 +19612,8 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
               ? ' · <b>' + s.adr.poiAggloEcart + '</b> <span title="Le numéro est déjà porté par la voie, ou l\'entrée donne sur la voie de l\'adresse elle-même : le POI n\'exprime aucun décalage.">sans justification</span>'
               : '') +
             (s.adr.poiAggloConforme
-              ? ' · <span title="Leur point d\'accès donne sur une AUTRE voie que leur adresse : c\'est exactement ce qu\'un POI résidentiel sert à dire. Ils ne sont pas signalés.">' +
-                s.adr.poiAggloConforme + ' à leur place (accès sur une autre voie ou une voie privée)</span>'
+              ? ' · <span title="Un numéro ne dirait pas la même chose : accès sur une autre voie que l\'adresse, voie privée sans nom, ou rue à cheval dont le nom principal est à la commune d\'en face. Ils ne sont pas signalés.">' +
+                s.adr.poiAggloConforme + ' à leur place (accès sur une autre voie, voie privée ou rue à cheval sur deux communes)</span>'
               : '') +
             (s.adr.poiAggloPhoto
               ? ' · <span title="Ces POI portent une photo : quelqu\'un est venu sur place les poser. Ils restent signalés, mais en fin de liste.">' +
@@ -19597,7 +19702,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
         e.stopPropagation();
         const aFaire = membres.filter(corrigeableEnGroupe);
         // ⚠️ A4 : les segments verrouilles ne seront pas touches — les compter gonflait le lot.
-        const nbSeg = aFaire.reduce((n, x) => n + Math.max(0, (x.nb || 1) - (x.verrouilles || 0)), 0);
+        const nbSeg = aFaire.reduce((n, x) => n + nbSegmentsAnnonces(x, planDeCorrection(x)), 0);
         const douteux = membres.filter(x => planDeCorrection(x) && !corrigeableEnGroupe(x) &&
                                             !(x.verrouilles && x.verrouilles >= (x.nb || 1))).length;
         // Quota (2.52.00) : le dire AVANT, et ce qu'il advient s'il ne couvre pas tout le lot.
