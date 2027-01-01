@@ -23,7 +23,8 @@
     "2.64.00": "df3e71d355445ae1d9fdc4f45b4eb2affc13042e5a1863b67ca7e2d8c8a6adca",
     "2.65.00": "1e05eaba639bc354356d46567e6dfbfd2e24e7a949db4eb5678d6d8284a35290",
     "2.66.00": "9ad61c3c0fdb2cb1d3406213d357dae527061a8bba93804bf2993d75257b7691",
-    "2.67.00": "261fa114d4ba690e7a6c7728a97dbcff85feeb1255204b558306437c52f45ec0"
+    "2.67.00": "261fa114d4ba690e7a6c7728a97dbcff85feeb1255204b558306437c52f45ec0",
+    "2.68.00": "4f931b7a78abf1b093931046845c2d649040e9e4627c026de5da601bffcc2a65"
   },
   "_lisezmoi": "Version minimale autorisée et empreinte SHA-256 du code de chaque version publiée (texte de l’enveloppe _wmeIntegre, fins de ligne LF). Une version plus ancienne, une copie modifiée ou une version absente ne démarre pas."
 }

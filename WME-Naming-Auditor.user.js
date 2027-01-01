@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.67.00
+// @version      2.68.00
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -370,6 +370,7 @@
   // et durable, pas une boite de dialogue qu'on clique sans lire.
   const STORE_SANS_AGGLO = 'wmeAggloNaming.sansAgglo';
   const STORE_UI = 'wmeAggloNaming.ui';
+  const CONTOUR_DEFAUT = '#1e88e5';
   const IDB_NAME = 'wmeAggloNaming';
   const IDB_STORE = 'contours';
   const LAYER_COMMUNE = SCRIPT_ID + '-commune';
@@ -1277,6 +1278,7 @@
     guidage: true,
     controles: {},          // rempli d'apres le referentiel au demarrage
     couleurs: Object.fromEntries(Object.entries(FAMILLES).map(([k, v]) => [k, v.defaut])),
+    couleurContour: CONTOUR_DEFAUT,      // 2.68.00 : contour de la commune (demande d'YvesWi, daltonisme)
     // Panneau lateral (v2.03) : neuf sections empilees d'affilee etaient
     // illisibles (« c'est fouillis », auteur 26/07). Trois onglets, et chaque
     // section se replie. On retient l'onglet ouvert ET les replis : un reglage
@@ -3244,6 +3246,8 @@
    * clic a WME d'une autre facon.
    */
   const INERTE = { pointerEvents: 'none' };
+  /** Couleur choisie pour le contour de la commune ; une valeur illisible rend celle d'origine. */
+  const couleurContour = () => /^#[0-9a-f]{6}$/i.test(options.couleurContour) ? options.couleurContour : CONTOUR_DEFAUT;
   function ensureLayers() {
     if (!calquesPrets) calquesPrets = creerCalques().then(ok => { if (!ok) calquesPrets = null; return ok; });
     return calquesPrets;
@@ -3252,11 +3256,15 @@
     const etiquette = { etiquette: ctx => (ctx.feature.properties || {}).label || '' };
     try {
       await sdk.Map.addLayer({
-        layerName: LAYER_COMMUNE, styleContext: etiquette,
+        layerName: LAYER_COMMUNE,
+        styleContext: Object.assign({
+          couleur: ctx => (ctx.feature.properties || {}).couleur || CONTOUR_DEFAUT,
+          texte: ctx => (ctx.feature.properties || {}).texte || '#1565c0'
+        }, etiquette),
         styleRules: [{ style: Object.assign({
-          strokeColor: '#1e88e5', strokeWidth: 3, strokeOpacity: 0.95, strokeDashstyle: 'dash',
-          fillColor: '#1e88e5', fillOpacity: 0.05, label: '${etiquette}',
-          fontColor: '#1565c0', fontSize: '15px', fontWeight: 'bold',
+          strokeColor: '${couleur}', strokeWidth: 3, strokeOpacity: 0.95, strokeDashstyle: 'dash',
+          fillColor: '${couleur}', fillOpacity: 0.05, label: '${etiquette}',
+          fontColor: '${texte}', fontSize: '15px', fontWeight: 'bold',
           labelOutlineColor: '#fff', labelOutlineWidth: 3 }, INERTE) }]
       });
       await sdk.Map.addLayer({
@@ -3712,9 +3720,17 @@
     }));
   }
 
+  // Le nom de la commune prend la couleur du contour, sauf trop claire : illisible sur son lisere blanc.
+  function texteContour(c) {
+    if (c === CONTOUR_DEFAUT) return '#1565c0';
+    const [r, v, b] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+    return r * 0.299 + v * 0.587 + b * 0.114 > 150 ? '#1f2933' : c;
+  }
+
   function redrawCommune() {
+    const couleur = couleurContour();
     const features = communeActive ? featuresDeGeom('commune-' + communeActive.code,
-      communeActive.geom, { label: communeActive.nom }) : [];
+      communeActive.geom, { label: communeActive.nom, couleur, texte: texteContour(couleur) }) : [];
     return surCalque(LAYER_COMMUNE, async () => {
       await ensureLayers();
       try { await sdk.Map.removeAllFeaturesFromLayer({ layerName: LAYER_COMMUNE }); } catch (e) { /* */ }
@@ -6133,7 +6149,7 @@
         "Scegli il tuo comune nell'elenco.",
       "Celle qui est sous le centre de la carte est remontée en tête.":
         "Quello sotto il centro della mappa è in cima all'elenco.",
-      'C\'est la zone entre les panneaux d\'entrée et de sortie d\'agglo — pas la limite de commune (celle en tirets bleus). Double-clic pour fermer le tracé — ou coche « sans agglomération » si la commune n\'en a pas.':
+      'C\'est la zone entre les panneaux d\'entrée et de sortie d\'agglo — pas la limite de commune (celle en tirets). Double-clic pour fermer le tracé — ou coche « sans agglomération » si la commune n\'en a pas.':
         'È la zona tra i cartelli di ingresso e di uscita — non il confine comunale (quello a trattini blu). Doppio clic per chiudere il tracciato — o spunta « senza centro abitato » se il comune non ne ha.',
       "Ajuste le tracé proposé (✎).":
         "Regola il tracciato proposto (✎).",
@@ -6342,6 +6358,10 @@
         "Colori predefiniti",
       "Remet les couleurs d'origine":
         "Ripristina i colori originali",
+      "Contour de la commune":
+        "Confine del comune",
+      "Couleur du contour de la commune sur la carte":
+        "Colore del confine del comune sulla mappa",
       "Couleur de cette famille d'écarts sur la carte":
         "Colore di questa famiglia di anomalie sulla mappa",
       "Navigation":
@@ -15829,7 +15849,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     'agglo-tracer': { n: 2, cible: '#agn-tracer', dansVolet: true,
       texte: () => 'Entoure la zone bâtie ' + deLieu(nomSuivi()) + ' à la main.',
       suite: 'C\'est la zone entre les panneaux d\'entrée et de sortie d\'agglo — pas la ' +
-             'limite de commune (celle en tirets bleus). ' +
+             'limite de commune (celle en tirets). ' +
              'Double-clic pour fermer le tracé — ou coche « sans agglomération » si la ' +
              'commune n\'en a pas.' },
     // ⚠️⚠️ LA CARTE ET LE SCRIPT NE REGARDENT PAS LA MEME COMMUNE. Cas vecu le
@@ -16774,6 +16794,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     };
 
     const zoneCouleurs = q('#agn-r-couleurs');
+    // Fenetre fermee = aucun de nos calques sur la carte (nettoyerCarte) : la couleur servira a la reouverture.
+    const repeindre = () => { if (ui.overlay.style.display === 'none') return; redrawEcarts(null); redrawCommune(); };
     const peindre = () => {
       zoneCouleurs.innerHTML = '';
       for (const [cle, f] of famillesDuPays()) {
@@ -16781,10 +16803,15 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
             <input type="color" value="${options.couleurs[cle] || f.defaut}">
             <span>${f.libelle}</span></label>`);
         l.querySelector('input').onchange = e => {
-          options.couleurs[cle] = e.target.value; saveUI(); redrawEcarts(null);
+          options.couleurs[cle] = e.target.value; saveUI(); repeindre();
         };
         zoneCouleurs.appendChild(l);
       }
+      const c = el(`<label class="agn-sb-col" title="Couleur du contour de la commune sur la carte">
+            <input type="color" id="agn-r-contour" value="${couleurContour()}">
+            <span>Contour de la commune</span></label>`);
+      c.querySelector('input').onchange = e => { options.couleurContour = e.target.value; saveUI(); repeindre(); };
+      zoneCouleurs.appendChild(c);
     };
     peindre();
     // Repeint seulement quand le pays change (la liste des familles en depend).
@@ -16793,7 +16820,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     majHabillage();
     q('#agn-r-reset').onclick = () => {
       for (const [cle, f] of Object.entries(FAMILLES)) options.couleurs[cle] = f.defaut;
-      saveUI(); peindre(); redrawEcarts(null);
+      options.couleurContour = CONTOUR_DEFAUT;
+      saveUI(); peindre(); repeindre();
     };
 
     // Le profil n'est pas lisible au demarrage : on retente tant qu'il est muet
@@ -16981,12 +17009,14 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
   function passerAuxNumeros() {
     const o = ui.overlay, d = { ouvrir: 'numeros' };
     if (communeActive) d.commune = { code: communeActive.code, nom: communeActive.nom };
-    if (!ui.fenPip) {
+    if (ui.fenPip) { d.detachee = true; ui.fenPip.document.documentElement.removeAttribute('data-dsl-adopte'); }
+    else {
       const r = o.getBoundingClientRect();
       Object.assign(d, { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width),
                          h: Math.round(o.classList.contains('agn-replie') ? (ui.hAvantRepli || 560) : r.height) });
     }
     const pris = !document.dispatchEvent(new CustomEvent('dsl-fenetre', { cancelable: true, detail: JSON.stringify(d) }));
+    if (pris && ui.fenPip && ui.fenPip.document.documentElement.getAttribute('data-dsl-adopte') === 'numeros') rattacher(true);
     if (pris) fermerOverlay(); else log('WBC ne répond pas : la fenêtre reste ouverte');
   }
   let suiviNo = 0;
@@ -17004,7 +17034,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
         if (no === suiviNo && ui.overlay.style.display !== 'none' && (!communeActive || communeActive === avant)) suivreCommune(code);
       });
     }
-    if ([d.x, d.y, d.w, d.h].every(Number.isFinite)) poserGeometrie(d);
+    if (d.detachee) adopterFenetre();
+    else if ([d.x, d.y, d.w, d.h].every(Number.isFinite)) poserGeometrie(d);
     quotaTeteLu = 0;
     majEntete();
     // Le clavier suit : apres la fermeture de WBC, qui rend le focus a son bouton.
@@ -17072,6 +17103,22 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     catch (e) { log('fenêtre détachée : ' + e.message); return; }
     finally { pipEnCours = false; }
     if (w.closed || o.style.display === 'none') { try { w.close(); } catch (e) { /* */ } return; }
+    installerDans(w);
+  }
+  /**
+   * 2.68.00 (sylvain19300) : WBC passe la main depuis la fenetre detachee. On reprend LA MEME fenetre, restee sur le
+   * second ecran, au lieu de s'ouvrir dans WME ; la marque sur son <html> dit a WBC de ne pas la fermer.
+   */
+  function adopterFenetre() {
+    const w = pipDispo() ? hote.documentPictureInPicture.window : null;
+    if (!w || w.closed || ui.fenPip || pipEnCours) return false;
+    w.document.head.querySelectorAll('style, link[rel="stylesheet"]').forEach(x => x.remove());      // recopies juste apres
+    installerDans(w);
+    w.document.documentElement.setAttribute('data-dsl-adopte', 'noms');
+    return true;
+  }
+  function installerDans(w) {
+    const o = ui.overlay;
     basculerRepli(false);
     if (!edition) basculerVolet(false);        // en edition, il porte « Terminer »
     saveUI();                                  // sa place dans WME, avant de partir
@@ -17089,7 +17136,8 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     w.addEventListener('pagehide', () => { if (ui.fenPip === w) rattacher(); }, { once: true });
     majBoutonDetacher();
   }
-  function rattacher() {
+  /** `garder` : WBC vient de reprendre la fenetre, on la quitte sans la fermer. */
+  function rattacher(garder) {
     const w = ui.fenPip, o = ui.overlay;
     if (!w) return;
     // Une question restee ouverte dans la fenetre detachee partirait avec elle, et l'ecriture qui l'attend resterait
@@ -17104,7 +17152,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     const m = lire(STORE_UI, {});
     placerFenetre(m.x, m.y, m.h);
     majBoutonDetacher();
-    try { if (!w.closed) w.close(); } catch (e) { /* */ }
+    if (garder !== true) try { if (!w.closed) w.close(); } catch (e) { /* */ }
   }
 
   /** Fenetre fermee = carte rendue a WME : plus un seul de nos calques. */
