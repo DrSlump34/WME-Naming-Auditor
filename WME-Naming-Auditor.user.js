@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.66.00
+// @version      2.67.00
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -2176,8 +2176,8 @@
       // ⚠️ `nomCommune` est FACULTATIF : un referentiel qui n'a rien a
       //    normaliser (la France) ne la declare pas, et le nom passe tel quel.
       const brut = litPropriete(f.properties, REF.clesNom);
-      const nom = (brut && REF.nomCommune) ? REF.nomCommune(brut) : brut;
       const code = litPropriete(f.properties, REF.clesCode);
+      const nom = (brut && REF.nomCommune) ? REF.nomCommune(brut, code) : brut;
       if (!nom) { sansNom++; continue; }
       // ⚠️⚠️ AUDIT DU 25/09/2026 : sans code valide, le NOM tenait lieu de code (`code || nom`).
       //    Tout le reste range par code — departement, agglos, sans-agglo, partage : une commune
@@ -2245,7 +2245,7 @@
         // enregistres avant que `pays` existe.
         for (const com of c) {
           const ref = referentielDeCommune(com);
-          if (ref && ref.nomCommune && com.nom) com.nom = ref.nomCommune(com.nom);
+          if (ref && ref.nomCommune && com.nom) com.nom = ref.nomCommune(com.nom, com.code);
         }
         communes = c; metaContours = m || null; return true;
       }
@@ -2889,7 +2889,9 @@
     // 10 000 (mesure sous node). Un index par nom normalise, construit une fois par liste, rend le
     // MEME resultat : la premiere commune de la liste, hors commune active.
     const candidates = indexCommunesParNom(liste).get(normSansAccent(brut)) || [];
-    return candidates.find(c => c.code !== codeActif) || null;
+    const c = candidates.find(x => x.code !== codeActif) || null;
+    // Voisine renommee, portee a l'ancien nom : la ville a conserver est celle du segment.
+    return c && RENOMMEES.some(r => r.en === c.nom) && normSansAccent(c.nom) !== normSansAccent(brut) ? { code: c.code, nom: brut } : c;
   }
 
   /** Nom normalise → communes, dans l'ordre de la liste ; refait si la liste change de taille. */
@@ -2901,9 +2903,11 @@
     const index = new Map();
     for (const c of liste) {
       if (!c || !c.nom) continue;
-      const k = normSansAccent(c.nom);
-      if (!index.has(k)) index.set(k, []);
-      index.get(k).push(c);
+      const r = RENOMMEES.find(x => x.en === c.nom);
+      for (const k of new Set([c.nom, ...(r ? [r.de, r.en.replace(/-/g, ' ')] : [])].map(normSansAccent))) {
+        if (!index.has(k)) index.set(k, []);
+        index.get(k).push(c);
+      }
     }
     _indexNoms.set(liste, { n: liste.length, index });
     return index;
@@ -3174,7 +3178,8 @@
     // Le filtre ne touche PAS la commune en cours : on ne perd pas son travail
     // parce qu'on a tape trois lettres dans un champ de recherche.
     const f = normSansAccent((ui.filtreCommune && ui.filtreCommune.value || '').trim());
-    const garde = c => !f || normSansAccent(c.nom).includes(f) || c.code.startsWith(f);
+    const garde = c => !f || normSansAccent(c.nom).includes(f) || c.code.startsWith(f) ||
+      RENOMMEES.some(r => r.code === c.code && normSansAccent(r.de).includes(f));
     const vus = liste.filter(garde);
     const tete = communesEnTete(vus);
     const codesTete = new Set(tete.map(c => c.code));
@@ -4180,7 +4185,7 @@
       // `agglo` precise l'endroit (voir `villeDuTrace`) : `nomCommune` est alors « Lomme (Lille) » dans une
       // commune deleguee ou associee, et `base` le nom de la commune actuelle.
       const deja = ((nam.primary && nam.primary.cityName) || '').trim();
-      const a = agglo || {}, pareil = v => normSansAccent(v) === normSansAccent(deja);
+      const a = agglo || {}, aJour = normSansAccent(villeAJour(deja, a.base || nomCommune)), pareil = v => normSansAccent(v) === aJour;
       const village = estVillageDe(deja, a.base || nomCommune) && !(a.officielles || []).some(pareil);
       // « Puyrénier (Brantôme-en-Périgord) » pour « Puyrenier (Brantôme en Périgord) » : la meme ville, ecrite
       // autrement dans Waze. La reclamer enverrait vers une ville qui n'existe pas ; le renommage revient au staff.
@@ -4226,10 +4231,52 @@
 
   /** Pourquoi le ⚡ s'arrete. Une ancienne commune a souvent deja sa ville sous une autre ecriture : ne pas la doubler. */
   function motifVilleAbsente(ville) {
+    if (RENOMMEES.some(r => ville === r.en || ville.endsWith('(' + r.en + ')'))) {
+      return 'ville « ' + ville + ' » absente de Waze ici : la commune a changé de nom le 01/01/2027, sa ville n\'est ' +
+        'peut-être pas encore renommée. Ne la crée pas, signale-la à un Country Manager';
+    }
     return anciennes.liste.some(a => a.ville === ville && /\)$/.test(ville))
       ? 'ville « ' + ville + ' » absente de Waze sous ce nom : ne la crée pas, elle existe peut-être sous une autre ' +
         'écriture. Signale-la à un Country Manager'
       : 'commune « ' + ville + ' » absente de Waze : le script ne crée pas de commune. Vérifie ou crée-la à la main, puis relance';
+  }
+
+  /**
+   * COMMUNES RENOMMEES (2.67.00) — decret 2026-1147 du 08/12/2026, en vigueur le 01/01/2027. geo.api.gouv.fr sert encore
+   * l'ancien nom : sans cette table, le script reclamerait de le remettre. Par code INSEE : il y a un autre Cerdon (01068).
+   * Une entree devient sans effet quand l'API est a jour ; elle peut alors etre retiree.
+   */
+  const RENOMMEES = [
+    { code: '29003', de: 'Audierne', en: 'Audierne-Esquibien' },
+    { code: '45063', de: 'Cerdon', en: 'Cerdon-du-Loiret' },
+    { code: '72133', de: 'Fillé', en: 'Fillé-sur-Sarthe' },
+    { code: '82089', de: 'Lamagistère', en: 'La Magistère' },
+    { code: '14488', de: 'Ouistreham', en: 'Ouistreham-Riva-Bella' },
+    { code: '10305', de: 'Prémierfait', en: 'Premierfait' }
+  ];
+
+  /** Le nom officiel d'une commune, d'apres son code ; `nom` tel quel si elle n'a pas change de nom. PURE. */
+  function nomOfficiel(code, nom) {
+    const r = RENOMMEES.find(x => x.code === String(code));
+    return r && nom === r.de ? r.en : nom;
+  }
+
+  /** « Ouistreham » et « X (Ouistreham) » au nouveau nom, pour la commune `nomCommune` seulement. PURE. */
+  function villeAJour(ville, nomCommune) {
+    const v = String(ville || '').trim(), r = RENOMMEES.find(x => x.en === nomCommune);
+    if (!r) return v;
+    if (memesLettres(v, r.de)) return r.en;
+    return v.replace(/\(([^()]+)\)$/, (tout, c) => memesLettres(c, r.de) ? '(' + r.en + ')' : tout);
+  }
+
+  /**
+   * La ville a demander ici. Commune renommee : la ville deja portee suffit, a l'ancien nom ou ecrite autrement
+   * (« Ouistreham Riva Bella ») — elle se renomme d'un coup dans Waze, pas segment par segment. PURE.
+   */
+  function villePorteeOu(attendue, villes, nomCommune) {
+    if (!RENOMMEES.some(x => x.en === nomCommune)) return attendue;
+    return (villes || []).map(v => String(v || '').trim())
+      .find(v => v && memesLettres(villeAJour(v, nomCommune), attendue)) || attendue;
   }
 
   /** Le meme nom aux accents, tirets et espaces pres ? PURE. */
@@ -4248,14 +4295,15 @@
 
   /** La ville du principal, si elle n'est ni la commune, ni un de ses villages, ni une de ses anciennes communes ; sinon ''. */
   function villeEtrangereInconnue(nam, nomCommune, nomIci) {
-    const v = ((nam.primary && nam.primary.cityName) || '').trim();
-    return v && !memesLettres(v, nomCommune) && !memesLettres(v, nomIci) && !estVillageDe(v, nomCommune) &&
+    const v = ((nam.primary && nam.primary.cityName) || '').trim(), j = villeAJour(v, nomCommune);
+    return v && !memesLettres(j, nomCommune) && !memesLettres(j, nomIci) && !estVillageDe(v, nomCommune) &&
       !anciennes.liste.some(a => ancienneARenommer(v, a.ville)) ? v : '';
   }
 
   /** Nom Waze d'une ancienne commune : la forme a parentheses, sauf si elle a le nom de la commune. PURE. */
   function nomVilleAncienne(nom, nomCommune) {
-    return normSansAccent(nom) === normSansAccent(nomCommune) ? nomCommune : REF.formatVillage(nom, nomCommune);
+    // La deleguee « Audierne » d'Audierne-Esquibien a l'ancien nom de la commune : elle EST la commune.
+    return memesLettres(villeAJour(nom, nomCommune), nomCommune) ? nomCommune : REF.formatVillage(nom, nomCommune);
   }
 
   async function chargerAnciennes(commune, prog) {
@@ -4312,7 +4360,7 @@
     const longe = proches.some(a => partLeLongDeLaLimite(coords, a) >= seuil) &&
                   !(commune && partLeLongDeLaLimite(coords, commune) >= seuil);
     // 2.63.01 : « Hellemmes-Lille » sans parenthese est aussi la ville de l'autre cote (audit du 30/12/2026).
-    const villeSeg = ((nam.primary && nam.primary.cityName) || '').trim(), deja = normSansAccent(villeSeg);
+    const villeSeg = villeAJour(nam.primary && nam.primary.cityName, nomCommune), deja = normSansAccent(villeSeg);
     agglo.garder = (longe || part < seuil) && deja !== normSansAccent(ville) &&
       (deja === normSansAccent(nomCommune) || proches.some(a => ancienneARenommer(villeSeg, a.ville)));
     return { ville, part, longe, agglo };
@@ -4321,7 +4369,7 @@
   /** « Village (Commune) » de CETTE commune, au format du pays ? PURE (lit REF). */
   function estVillageDe(ville, nomCommune) {
     const m = String(ville || '').trim().match(REF.reVillageDansVille);
-    return !!m && memesLettres(ville, REF.formatVillage(m[1].trim(), nomCommune));   // 2.63.01 : tirets et espaces pres
+    return !!m && memesLettres(villeAJour(ville, nomCommune), REF.formatVillage(m[1].trim(), nomCommune));   // 2.63.01 : tirets et espaces pres
   }
 
   function expectedNaming(nam, agglo, nomCommune, opts) {
@@ -7285,6 +7333,8 @@
     [/^cartouche de « (.+) » non reporté : pose-le à la main$/, 'scudetto di « $1 » non riportato: applicalo a mano'],
     [/^ville « (.+) » absente de Waze sous ce nom : ne la crée pas, elle existe peut-être sous une autre écriture\. Signale-la à un Country Manager$/,
       'città « $1 » assente da Waze con questo nome: non crearla, forse esiste con un\'altra grafia. Segnalala a un Country Manager'],
+    [/^ville « (.+) » absente de Waze ici : la commune a changé de nom le 01\/01\/2027, sa ville n'est peut-être pas encore renommée\. Ne la crée pas, signale-la à un Country Manager$/,
+      'città « $1 » assente da Waze qui: il comune ha cambiato nome il 01/01/2027, la sua città forse non è ancora rinominata. Non crearla, segnalala a un Country Manager'],
     [/^commune « (.+) » absente de Waze : le script ne crée pas de commune\. Vérifie ou crée-la à la main, puis relance$/,
       'comune « $1 » assente da Waze: lo script non crea comuni. Verifica o crealo a mano, poi rilancia'],
     [/^ville vide introuvable dans la zone chargée : zoome puis réessaie$/,
@@ -8390,6 +8440,7 @@
       provenanceContours: "l'<b>IGN (Admin Express)</b> via <b>geo.api.gouv.fr</b>, "
         + 'sous <b>Licence Ouverte</b>',
       clesNom: CLES_NOM,
+      nomCommune: (nom, code) => nomOfficiel(code, nom),
       clesCode: CLES_CODE,
 
       // Types de voies : sans vocation d'adressage / sans nom ni ville du tout.
@@ -9342,9 +9393,10 @@
    * PURE.
    */
   function villeDeCetteCommune(ville, nomCommune) {
-    const v = String(ville || '').trim();
+    const v = villeAJour(ville, nomCommune);
     const c = normSansAccent(String(nomCommune || '').trim());
     if (!v || !c) return false;
+    if (villePorteeOu(nomCommune, [v], nomCommune) !== nomCommune) return true;      // commune renommee, autre ecriture
     if (normSansAccent(v) === c) return true;
     const m = v.match(/\(([^)]+)\)\s*$/);       // « Village (Commune) »
     return !!m && normSansAccent(m[1].trim()) === c;
@@ -9636,11 +9688,11 @@
    * deux communes. Ville vide ⇒ false. Liste des anciennes communes non lue : on ne sait pas laquelle est un village ⇒ false.
    */
   function memeCommune(a, b) {
-    const x = String(a || '').trim(), y = String(b || '').trim();
+    const ici = (communeActive && communeActive.nom) || '';
+    const x = villeAJour(a, ici), y = villeAJour(b, ici);
     if (!x || !y) return false;
     if (memesLettres(x, y)) return true;
     if (anciennes.erreur) return false;
-    const ici = (communeActive && communeActive.nom) || '';
     // Une commune nouvelle a souvent une deleguee a son propre nom (Annecy) : celle-la EST la commune.
     const autres = anciennes.liste.filter(d => !memesLettres(d.ville, ici)), ancienne = (v, d) => ancienneARenommer(v, d.ville);
     if (autres.some(d => ancienne(x, d) && ancienne(y, d))) return true;      // « Seynod » et « Seynod (Annecy) »
@@ -10179,13 +10231,12 @@
       const situation = poiDansCommune(v, commune);
       if (!situation.dedans) { stats.poiHorsCommune++; continue; }
       stats.poiAudites++;
-      // Commune partout : « Lomme (Lille) » pour un lieu d'une commune deleguee ou associee.
-      const nomIci = villeDuPoint(situation.point || centreGeom(v.geometry), commune.nom);
-
       const rue = v.streetID != null ? dicoRues[v.streetID] : null;
       const nomRue = (rue && !rue.isEmpty && rue.name) ? String(rue.name).trim() : '';
       const villeObj = rue ? dicoVilles[rue.cityID] : null;
       const ville = (villeObj && !villeObj.isEmpty && villeObj.name) ? String(villeObj.name).trim() : '';
+      // Commune partout : « Lomme (Lille) » pour un lieu d'une commune deleguee ou associee.
+      const nomIci = villePorteeOu(villeDuPoint(situation.point || centreGeom(v.geometry), commune.nom), [ville], commune.nom);
       const numero = (v.houseNumber == null ? '' : String(v.houseNumber)).trim();
       const nom = (v.name || '').trim();
 
@@ -10301,7 +10352,7 @@
       // et l'auteur a borne la v2.37 aux faux positifs (23/08).
       // 2.63.00 : « Village (Commune) » de cette commune attend le transfert par Waze, on n'y touche pas.
       const villageGarde = REF.communePartout && (estVillageDe(ville, commune.nom)
-        ? !anciennes.liste.some(a => normSansAccent(a.ville) === normSansAccent(ville))
+        ? !anciennes.liste.some(a => normSansAccent(a.ville) === normSansAccent(villeAJour(ville, commune.nom)))
         : (!!anciennes.erreur && ville === commune.nom) || (nomIci !== commune.nom && ancienneARenommer(ville, nomIci)));
       if (c.poiVilleCommune && ville && ville !== nomIci && !adresseAutoroute && !villageGarde) {
         const p = situation.point;
@@ -11046,7 +11097,7 @@
         // 2.63.00 : un RPP « Village (Commune) » attend le transfert par Waze. Compte, pas signale. Celui d'une
         // commune deleguee ou associee porte sa ville normale : il se juge comme les autres.
         if (REF.communePartout && estVillageDe(villeNom, communeActive.nom) &&
-            !anciennes.liste.some(a => normSansAccent(a.ville) === normSansAccent(villeNom))) {
+            !anciennes.liste.some(a => normSansAccent(a.ville) === normSansAccent(villeAJour(villeNom, communeActive.nom)))) {
           stats.poiVillage = (stats.poiVillage || 0) + 1;
           continue;
         }
@@ -11583,7 +11634,8 @@
       // Commune partout : la ville attendue ICI, « Lomme (Lille) » dans une commune deleguee ou associee.
       const ici = REF.communePartout ? villeDuTrace(coords, nam, communeActive.nom, loc.partCommune, haut, communeActive) : null;
       if (ici) loc.agglo = ici.agglo;
-      const nomIci = ici ? ici.ville : communeActive.nom;
+      const nomIci = villePorteeOu(ici ? ici.ville : communeActive.nom,
+        [nam.primary, ...nam.alts].map(x => x && x.cityName), communeActive.nom);
 
       // ⚠️⚠️ TYPES SANS VOCATION D'ADRESSAGE (voie privee, parking) : L'EXCLUSION
       // VAUT POUR LE NOM, PAS POUR LA VILLE.
@@ -13812,6 +13864,12 @@
       if (!ctx || ctx.stateId == null) {
         return { ok: false, motif: 'contexte administratif introuvable (État/pays) : ' +
           'zoome sur la zone puis réessaie' };
+      }
+      // 2.67.00 : commune renommee dont la ville n'est pas encore reprise — WME creerait une seconde ville (deja verifie pour les segments).
+      if (RENOMMEES.some(r => op.ville === r.en || String(op.ville || '').endsWith('(' + r.en + ')'))) {
+        let c = null;
+        try { c = await sdk.DataModel.Cities.getCity({ cityName: op.ville }); } catch (e) { c = null; }
+        if (!c) return { ok: false, motif: motifVilleAbsente(op.ville) };
       }
       if (!await rappelAccepte()) return { ok: false, annule: true, motif: '' };
       try {
