@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.68.00
+// @version      2.68.01
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -3636,11 +3636,13 @@
       // ici, et certains sont des MultiPolygon que le SDK refuse. Comme il
       // valide le tableau ENTIER, un seul suffisait a faire disparaitre TOUT le
       // surlignage de la commune (defaut trouve le 27/07 avec le contour).
-      lignes = vivants.filter(f => !f.adresse).flatMap(f =>
-        featuresDeGeom('ec-' + f.segId, f.geom, {
+      // 2.68.01 : TOUS les segments d'un report groupe, pas seulement le premier. L'identifiant porte le rang du report :
+      // un meme segment peut etre dans deux reports.
+      lignes = vivants.filter(f => !f.adresse).flatMap((f, k) => (f.geoms || [f.geom]).flatMap((g, i) =>
+        featuresDeGeom('ec-' + k + '-' + i, g, {
           couleur: options.couleurs[familleDe(f)] || '#888888',
           epaisseur: f === actif ? 22 : 14
-        }));
+        })));
     }
     {
       // ⚠️ Cle = hnId (ou l'id du POI) : plusieurs numeros partagent un meme
@@ -6602,6 +6604,8 @@
         '📏 Misura: numero civico su una strada « Dxxx » (non è una difformità)',
       'POI : adresse en écart':
         'POI: indirizzo con difformità',
+      'Montre et sélectionne ces segments, un par clic quand ils sont éloignés.':
+        'Mostra e seleziona questi segmenti, uno per clic quando sono distanti.',
       'Déplie ou replie tous les groupes de résultats':
         'Espande o comprime tutti i gruppi di risultati',
       'tout déplier':
@@ -7357,6 +7361,8 @@
       'città « $1 » assente da Waze qui: il comune ha cambiato nome il 01/01/2027, la sua città forse non è ancora rinominata. Non crearla, segnalala a un Country Manager'],
     [/^commune « (.+) » absente de Waze : le script ne crée pas de commune\. Vérifie ou crée-la à la main, puis relance$/,
       'comune « $1 » assente da Waze: lo script non crea comuni. Verifica o crealo a mano, poi rilancia'],
+    [/^ville « (.+) » pas encore chargée dans son département : ne la crée pas, rapproche la carte de la commune puis réessaie$/,
+      'città « $1 » non ancora caricata nella sua provincia: non crearla, avvicina la mappa al comune e riprova'],
     [/^ville vide introuvable dans la zone chargée : zoome puis réessaie$/,
       'città vuota introvabile nella zona caricata: fai zoom e riprova'],
     // --- bilan de la série ---
@@ -11759,8 +11765,9 @@
       const villePrincipale = nam.primary && nam.primary.cityName;
       if (villePrincipale && !estRail && !estBretelle && !estRocade) {
         let v = zones.villes.get(villePrincipale);
-        if (!v) { v = { total: 0, dansPolygone: 0 }; zones.villes.set(villePrincipale, v); }
+        if (!v) { v = { total: 0, dansPolygone: 0, segs: [] }; zones.villes.set(villePrincipale, v); }
         v.total++;
+        v.segs.push({ id: seg.id, geom: seg.geometry });
         if (enAgglo) v.dansPolygone++;
       }
 
@@ -12433,7 +12440,8 @@
     // Les reports POI rejoignent la meme liste : tout le rendu, le marquage
     // « traite » et la navigation fonctionnent deja dessus. Ils s'en distinguent
     // par `f.poi`, lu par `vueDe()` — un seul endroit decide de la famille.
-    findings = findings.concat(poiFindings, bdtFindings);
+    // 2.68.01 : passes par `regrouperFindings`, les reports BD TOPO portent enfin `segIds` ; sans lui, le clic cadrait sans rien selectionner.
+    findings = findings.concat(poiFindings, regrouperFindings(bdtFindings));
     lastScan = { poi: poiFindings, statsPoi, bdt: statsBdt,
                  analyses: zones.agglo + zones.hors + zones.cheval + zones.limCom, skipped, zones,
                  ecarts: nbSegmentsEnEcart, lignes: findings.length, nbAgglos: listeAgglos.length,
@@ -12597,10 +12605,52 @@
     return { autorise: !!j && _fv() && _fc(), niveau, motifs, rangsLus: p.src };
   }
 
-  /** La « ville vide » de la zone : c'est un objet City reel, pas un null. */
-  async function villeVide() {
-    try { return ((await sdk.DataModel.Cities.getAll()) || []).find(c => c.isEmpty) || null; }
+  /**
+   * La « ville vide » : c'est un objet City reel, pas un null, et il y en a UN PAR DEPARTEMENT (l'Etat de Waze).
+   * ⚠️ 2.68.01 (Glenan56, 02/01/2027) : on prenait la premiere chargee. A la limite de deux departements, celle du voisin :
+   * WME refusait tout l'enregistrement, « La route en surbrillance est trop loin du departement renseigne ».
+   */
+  async function villeVide(stateId) {
+    try {
+      const vides = ((await sdk.DataModel.Cities.getAll()) || []).filter(c => c.isEmpty);
+      if (stateId == null) return vides[0] || null;
+      return vides.find(c => c.stateId === stateId) || vides.find(c => c.stateId == null) || null;
+    } catch (e) { return null; }
+  }
+
+  /**
+   * Le departement ou chercher la ville `nom` : celui de SA commune (code INSEE), pas celui que porte l'adresse du segment, qui
+   * est celui de la ville du principal (voie mitoyenne, adresse posee du mauvais cote). Commune ou departement inconnus : `etat`.
+   * ⛔ Ne jamais le deduire des villes chargees : il y a deux « Redene », et WME peut n'avoir charge que le mauvais (audit du 02/01/2027).
+   * Rend null quand ce departement est connu, mais pas encore charge, et que l'adresse en porte un AUTRE : on n'ecrit pas.
+   */
+  async function etatDeVille(nom, etat) {
+    try {
+      const base = (/\(([^()]+)\)$/.exec(nom || '') || [])[1] || nom, A = communeActive;
+      const lues = A && (A.nom === base || RENOMMEES.some(r => r.code === A.code && (r.en === base || r.de === base))) ? [A] : communes.filter(c => c.nom === base);
+      const deps = [...new Set(lues.map(c => depDuCode(c.code)))], d = deps.length === 1 && DEPARTEMENTS.find(x => x.code === deps[0]);
+      if (!d) return etat;
+      const cle = t => normSansAccent(String(t || '')).replace(/[^a-z]/g, '');
+      const etats = (await sdk.DataModel.States.getAll()) || [], s = etats.find(x => cle(x.name) === cle(d.nom));
+      if (s) return Object.assign({}, etat, { stateId: s.id });
+      const sien = etats.find(x => x.id === etat.stateId);
+      return sien && DEPARTEMENTS.some(x => cle(x.nom) === cle(sien.name)) ? null : etat;
+    } catch (e) { return etat; }
+  }
+
+  async function villeDansWaze(nom, etat) {
+    const bon = await etatDeVille(nom, etat);
+    if (!bon) return null;
+    try { return (await sdk.DataModel.Cities.getCity(Object.assign({ cityName: nom }, bon))) || null; }
     catch (e) { return null; }
+  }
+
+  /** Le bon departement n'est pas charge, ou seule une homonyme d'en face l'est : surtout ne pas conseiller de creer la ville. */
+  async function motifVilleIntrouvable(nom, etat) {
+    let homonyme = !(await etatDeVille(nom, etat));
+    try { homonyme = homonyme || ((await sdk.DataModel.Cities.getAll()) || []).some(c => !c.isEmpty && c.name === nom); } catch (e) { /* */ }
+    return homonyme ? 'ville « ' + nom + ' » pas encore chargée dans son département : ne la crée pas, rapproche la carte de la commune puis réessaie'
+      : motifVilleAbsente(nom);
   }
 
   // ==WNA-QUOTA== (2.52.00) — stockage du plafond, repris de WME BAN Coverage (==WBC-QUOTA==).
@@ -12911,19 +12961,20 @@
     } catch (e) { log('ville non retirée de l\'alternatif, segment ' + segmentId, e); return false; }
   }
 
-  async function resoudreStreet(nom, nomVille, info) {
+  /** `etat` = departement du segment ecrit : sans lui, `getCity` prend celui qui domine a l'ecran (2.68.01). */
+  async function resoudreStreet(nom, nomVille, info, etat) {
     const DM = sdk.DataModel;
     let city = null;
     if (nomVille) {
-      city = await DM.Cities.getCity({ cityName: nomVille });
+      city = await villeDansWaze(nomVille, etat);
       // ⚠️⚠️ ON NE CREE JAMAIS DE COMMUNE (doctrine de l'auteur, 25/07). Une
       // commune INSEE existe normalement deja dans Waze ; si elle est absente,
       // c'est une anomalie a regler a la main, pas a fabriquer d'office. On
       // refuse donc la correction — le message remonte a l'editeur via le
       // try/catch de `appliquerCorrection`. (Auparavant : `addCity` de repli.)
-      if (!city) throw new Error(motifVilleAbsente(nomVille) + '.');
+      if (!city) throw new Error((await motifVilleIntrouvable(nomVille, etat)) + '.');
     } else {
-      city = await villeVide();
+      city = await villeVide(etat && etat.stateId);
     }
     if (!city) throw new Error('ville « ' + (nomVille || 'sans ville') + ' » introuvable');
     // Le « sans nom » est un objet Street vide, pas un null : getStreet('')
@@ -13382,6 +13433,9 @@
           { num: hn.number, rue: nomRue, d: dbl.dist }));
         continue;
       }
+      // Le departement de la commune, lu AVANT de creer : une adresse a cheval sur deux departements serait refusee par WME.
+      const adr = await etatDeVille(ville, ctx);
+      if (!adr) { echecs.push(hn.number + ' : ' + await motifVilleIntrouvable(ville, ctx)); continue; }
       // ── 1. Creation du POI ─────────────────────────────────────────────────
       // Rappel fermé sans l'accepter : rien n'a été écrit, la conversion s'arrête.
       if (!await rappelAccepte()) return { faits: 0, reprises, echecs: [], critiques: [], laisses, villes: [], editions, annule: true };
@@ -13401,7 +13455,7 @@
       // documentee — `stateId is required for raw address updates`.
       try {
         await DM.Venues.updateAddress({ venueId, addressData: Object.assign(
-          { houseNumber: String(hn.number), streetName: nomRue, cityName: ville }, ctx) });
+          { houseNumber: String(hn.number), streetName: nomRue, cityName: ville }, adr) });
       } catch (e) {
         const annule = await retirerPoi(venueId);
         const m = hn.number + ' : adresse du POI refusée (' + (e.message || e) + ')' +
@@ -13888,13 +13942,15 @@
       // 2.67.00 : commune renommee dont la ville n'est pas encore reprise — WME creerait une seconde ville (deja verifie pour les segments).
       if (RENOMMEES.some(r => op.ville === r.en || String(op.ville || '').endsWith('(' + r.en + ')'))) {
         let c = null;
-        try { c = await sdk.DataModel.Cities.getCity({ cityName: op.ville }); } catch (e) { c = null; }
+        c = await villeDansWaze(op.ville, ctx);
         if (!c) return { ok: false, motif: motifVilleAbsente(op.ville) };
       }
+      const adr = await etatDeVille(op.ville, ctx);
+      if (!adr) return { ok: false, motif: await motifVilleIntrouvable(op.ville, ctx) };
       if (!await rappelAccepte()) return { ok: false, annule: true, motif: '' };
       try {
         await sdk.DataModel.Venues.updateAddress({ venueId: String(op.venueId),
-          addressData: Object.assign({ streetName: op.rue, cityName: op.ville }, ctx) });
+          addressData: Object.assign({ streetName: op.rue, cityName: op.ville }, adr) });
       } catch (e) {
         return { ok: false, motif: 'adresse refusée par WME (' + (e.message || e) + ')' };
       }
@@ -14116,60 +14172,65 @@
           // Alternatif : `addAlternateStreet` veut un ID, donc on resout encore.
           // On n'utilise PAS `alternateStreetIds` de `addressData` : il REMPLACE
           // la liste, ce qui effacerait des alternatifs legitimes.
-          const info = {};
-          // Retrait de ville : seuls les segments ou l'alternatif vise se relit ; les autres sont DITS, jamais comptes faits.
-          let faits = ids;
-          const nonRetiree = n => avertissements.push(trf('ville de « {nom} » non retirée en alternatif sur {n} segment(s) : retire-la à la main', { nom: op.nom, n }));
-          if (op.remplace) {
-            faits = [];
-            let refuses = 0;
-            for (const id of ids) { const r = await remplacerAlt(id, op.nom, op.remplace); if (r) faits.push(id); else if (r === false) refuses++; }
-            if (refuses) nonRetiree(refuses);
-            if (!faits.length) continue;
+          // 2.68.01 : une rue appartient a une ville, donc a UN departement ⇒ un passage par departement.
+          const deps = new Map();
+          for (const id of ids) { const a = adresses.get(id); if (!deps.has(a.stateId)) deps.set(a.stateId, { etat: a, duDep: [] }); deps.get(a.stateId).duDep.push(id); }
+          for (const { etat, duDep } of deps.values()) {
+            const info = {};
+            // Retrait de ville : seuls les segments ou l'alternatif vise se relit ; les autres sont DITS, jamais comptes faits.
+            let faits = duDep;
+            const nonRetiree = n => avertissements.push(trf('ville de « {nom} » non retirée en alternatif sur {n} segment(s) : retire-la à la main', { nom: op.nom, n }));
+            if (op.remplace) {
+              faits = [];
+              let refuses = 0;
+              for (const id of duDep) { const r = await remplacerAlt(id, op.nom, op.remplace); if (r) faits.push(id); else if (r === false) refuses++; }
+              if (refuses) nonRetiree(refuses);
+              if (!faits.length) continue;
+            }
+            const rue = await resoudreStreet(op.nom, op.ville, info, { stateId: etat.stateId, countryId: etat.countryId });
+            if (!rue) throw new Error('rue « ' + op.nom + ' » introuvable');
+            // Une rue creee est un objet de plus : elle compte, et se retrouve par l'alternatif.
+            if (info.cree) autres.push({ o: 'r', id: rue.id, x: { seg: faits[0], alts: [{ nom: op.nom, ville: op.ville || '' }] } });
+            // Le cartouche ne suit pas tout seul : voir `cartoucheAReprendre`.
+            // On ne touche a rien si la rue en porte deja un — elle est PARTAGEE,
+            // et l'ecraser deborderait sur tous les segments qui l'utilisent.
+            // ⚠️ A8 : la source se cherche dans les nommages lus AVANT toute ecriture. Relus ici,
+            //    ils avaient deja perdu le principal « D26 » qui portait l'ecusson, remplace par le
+            //    nom de rue une op plus tot — et le numero arrivait en alternatif tout nu.
+            const reporterCartouche = async () => {
+              if (await cartoucheDeStreet(rue.id)) return true;
+              const src = cartoucheAReprendre(op.nom, nomsAvant);
+              // Nommages illisibles : on ne sait pas s'il y avait un ecusson, donc on n'echange pas l'alternatif.
+              if (!src) return !(op.remplace && nomsAvant.includes(null));
+              if (refusCartouche.has(String(rue.id))) return false;
+              // ⚠️ 2.52.00 (audit doctrine, axe 4) : la rue de l'alternatif est PARTAGEE elle aussi ;
+              //    un segment qui la porte hors des droits de l'editeur ⇒ l'ecusson n'est pas reporte.
+              const horsDroits = await rueHorsDroits(rue.id, op.remplace ? faits : null);
+              const ec = horsDroits ? null : await ecrireCartouche(rue.id, src.signText, src.signType);
+              if (ec && ec.ok) { autres.push({ o: 'c', id: rue.id, x: { rue: rue.id, sign: src.signText } }); return true; }
+              refusCartouche.add(String(rue.id));
+              if (op.remplace) avertissements.push(horsDroits || (ec && ec.motif) || trf('cartouche de « {nom} » non reporté', { nom: op.nom }));
+              else avertissements.push(horsDroits
+                ? trf('cartouche de « {nom} » non reporté ({motif}) : pose-le à la main', { nom: op.nom, motif: horsDroits })
+                : 'cartouche de « ' + op.nom + ' » non reporté : pose-le à la main');
+              return false;
+            };
+            // Retrait de ville : l'ecusson D'ABORD. S'il ne peut pas suivre, l'alternatif reste tel quel, avec le sien : on ne
+            // l'echange pas contre un numero nu (audit du 01/01/2027).
+            if (op.remplace && !(await reporterCartouche())) { nonRetiree(faits.length); continue; }
+            if (op.remplace) {
+              const poses = [];
+              let rates = 0;
+              for (const id of faits) { const r = await remplacerAlt(id, op.nom, op.remplace, rue.id); if (r) poses.push(id); else if (r === false) rates++; }
+              faits = poses;
+              if (rates) nonRetiree(rates);
+              if (!faits.length) continue;
+            }
+            else await sdk.DataModel.Segments.addAlternateStreet({ segmentIds: duDep, streetId: rue.id });
+            ecrits++;
+            faits.forEach(id => editionSeg(id).alts.push({ nom: op.nom, ville: op.ville || '' }));
+            if (!op.remplace) await reporterCartouche();
           }
-          const rue = await resoudreStreet(op.nom, op.ville, info);
-          if (!rue) throw new Error('rue « ' + op.nom + ' » introuvable');
-          // Une rue creee est un objet de plus : elle compte, et se retrouve par l'alternatif.
-          if (info.cree) autres.push({ o: 'r', id: rue.id, x: { seg: faits[0], alts: [{ nom: op.nom, ville: op.ville || '' }] } });
-          // Le cartouche ne suit pas tout seul : voir `cartoucheAReprendre`.
-          // On ne touche a rien si la rue en porte deja un — elle est PARTAGEE,
-          // et l'ecraser deborderait sur tous les segments qui l'utilisent.
-          // ⚠️ A8 : la source se cherche dans les nommages lus AVANT toute ecriture. Relus ici,
-          //    ils avaient deja perdu le principal « D26 » qui portait l'ecusson, remplace par le
-          //    nom de rue une op plus tot — et le numero arrivait en alternatif tout nu.
-          const reporterCartouche = async () => {
-            if (await cartoucheDeStreet(rue.id)) return true;
-            const src = cartoucheAReprendre(op.nom, nomsAvant);
-            // Nommages illisibles : on ne sait pas s'il y avait un ecusson, donc on n'echange pas l'alternatif.
-            if (!src) return !(op.remplace && nomsAvant.includes(null));
-            if (refusCartouche.has(String(rue.id))) return false;
-            // ⚠️ 2.52.00 (audit doctrine, axe 4) : la rue de l'alternatif est PARTAGEE elle aussi ;
-            //    un segment qui la porte hors des droits de l'editeur ⇒ l'ecusson n'est pas reporte.
-            const horsDroits = await rueHorsDroits(rue.id, op.remplace ? faits : null);
-            const ec = horsDroits ? null : await ecrireCartouche(rue.id, src.signText, src.signType);
-            if (ec && ec.ok) { autres.push({ o: 'c', id: rue.id, x: { rue: rue.id, sign: src.signText } }); return true; }
-            refusCartouche.add(String(rue.id));
-            if (op.remplace) avertissements.push(horsDroits || (ec && ec.motif) || trf('cartouche de « {nom} » non reporté', { nom: op.nom }));
-            else avertissements.push(horsDroits
-              ? trf('cartouche de « {nom} » non reporté ({motif}) : pose-le à la main', { nom: op.nom, motif: horsDroits })
-              : 'cartouche de « ' + op.nom + ' » non reporté : pose-le à la main');
-            return false;
-          };
-          // Retrait de ville : l'ecusson D'ABORD. S'il ne peut pas suivre, l'alternatif reste tel quel, avec le sien : on ne
-          // l'echange pas contre un numero nu (audit du 01/01/2027).
-          if (op.remplace && !(await reporterCartouche())) { nonRetiree(faits.length); continue; }
-          if (op.remplace) {
-            const poses = [];
-            let rates = 0;
-            for (const id of faits) { const r = await remplacerAlt(id, op.nom, op.remplace, rue.id); if (r) poses.push(id); else if (r === false) rates++; }
-            faits = poses;
-            if (rates) nonRetiree(rates);
-            if (!faits.length) continue;
-          }
-          else await sdk.DataModel.Segments.addAlternateStreet({ segmentIds: ids, streetId: rue.id });
-          ecrits++;
-          faits.forEach(id => editionSeg(id).alts.push({ nom: op.nom, ville: op.ville || '' }));
-          if (!op.remplace) await reporterCartouche();
         }
       }
       faits += ids.length;
@@ -14299,12 +14360,20 @@
     // principal. Une ville absente de Waze arrete TOUT le plan, avant la moindre ecriture.
     for (const op of plan) {
       if ((op.type !== 'principal' && op.type !== 'alt') || op.garderVille) continue;
-      if (op.ville) {
-        let c = null;
-        try { c = await sdk.DataModel.Cities.getCity({ cityName: op.ville }); } catch (e) { c = null; }
-        if (!c) return { motif: motifVilleAbsente(op.ville), villeAbsente: true };
-      } else if (op.type === 'alt' && !(await villeVide())) {
-        return { motif: 'ville vide introuvable dans la zone chargée : zoome puis réessaie' };
+      // 2.68.01 : la ville doit exister dans le departement de CHAQUE segment, pas seulement dans celui qui domine a l'ecran.
+      const etats = new Map();
+      for (const a of adresses.values()) etats.set(a.stateId, { stateId: a.stateId, countryId: a.countryId });
+      for (const etat of etats.values()) {
+        if (op.ville) {
+          const c = await villeDansWaze(op.ville, etat);
+          if (!c) return { motif: await motifVilleIntrouvable(op.ville, etat), villeAbsente: true };
+          // Le principal change de departement avec sa ville ; les alternatifs poses ensuite suivent.
+          if (op.type === 'principal' && c.stateId != null && c.stateId !== etat.stateId) {
+            for (const a of adresses.values()) if (a.stateId === etat.stateId) a.stateId = c.stateId;
+          }
+        } else if (op.type === 'alt' && !(await villeVide(etat.stateId))) {
+          return { motif: 'ville vide introuvable dans la zone chargée : zoome puis réessaie' };
+        }
       }
     }
     const nomsAvant = [];
@@ -14952,6 +15021,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
      dit « rien a tracer, c'est deja dans ta liste » et prend donc le bleu neutre
      de l'information (auteur, 27/07 : l'alerte orange « embrouille plus
      qu'autre chose » quand elle parle d'une commune voisine). */
+  .agn-lien.agn-voisine{margin:0;padding:0;color:inherit;font:inherit;font-weight:700}
   .agn-info-bloc{background:#e3f2fd;border-color:#90caf9;color:#0d3c61}
   /* « Segments : ☑ tableau ☑ carte » sur une seule ligne : deux cases par
      famille tiendraient mal sur deux lignes chacune dans un panneau etroit. */
@@ -15405,6 +15475,7 @@ html:is([data-wme-studio-theme="dark"],[data-wme-studio-theme="black"]) .agn-sb 
     ui.btnScan = o.querySelector('#agn-scan');
     ui.bandeauPays = o.querySelector('#agn-pays');
     ui.stats = o.querySelector('#agn-stats');
+    ui.stats.addEventListener('click', e => { const b = e.target.closest('.agn-voisine'); if (b) montrerVoisine(b); });
     ui.bandeauFix = o.querySelector('#agn-fix');
     // ⚠️ Audit du 25/09/2026 (accessibilite) : ces zones changent SANS que l'editeur y soit —
     //    bilans, statuts, erreurs. `role=status` les fait annoncer par un lecteur d'ecran.
@@ -18992,10 +19063,16 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     // On ne peut selectionner que ce qui est CHARGE dans le modele : apres un
     // deplacement, les troncons eloignes n'arrivent qu'au chargement suivant.
     // D'ou plusieurs tentatives, sur les seuls segments reellement presents.
-    const attendus = (f.segIds || []).length;
+    await selectionnerSegments(f.segIds || [], gen);
+    redrawEcarts(idx);
+  }
+
+  /** Selectionne des segments apres un cadrage, avec plusieurs essais le temps que WME les charge. `gen` : voir `selGen`. */
+  async function selectionnerSegments(segIds, gen) {
+    const attendus = segIds.length;
     const selectionner = async () => {
       const dispo = [];
-      for (const id of f.segIds || []) {
+      for (const id of segIds) {
         try { if (await sdk.DataModel.Segments.getById({ segmentId: id })) dispo.push(id); } catch (e) { /* pas charge */ }
       }
       if (gen !== selGen) return true;          // un autre report a ete choisi entre-temps
@@ -19014,8 +19091,27 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
         finally { enCours = false; }
       }, 600);
     }
+  }
 
-    redrawEcarts(idx);
+  /** Segments a montrer au `n`-ieme clic : tous s'ils tiennent dans une vue, sinon un par un, en boucle. PURE. */
+  function segmentsAMontrer(segs, n, vue) {
+    const geoms = segs.map(s => s.geom), ids = segs.map(s => s.id);
+    const plan = cadrageDeReport({ segIds: ids, geoms }, vue);
+    if (segs.length < 2 || (plan && plan.tout)) return { segIds: ids, geoms, rang: 0 };
+    const i = n % segs.length;
+    return { segIds: [ids[i]], geoms: [geoms[i]], rang: i + 1 };
+  }
+
+  /** Clic sur une commune du bandeau bleu : on montre de quels segments il parle (auteur, 02/01/2027). */
+  async function montrerVoisine(btn) {
+    const v = villesCommuneVoisine().find(x => x.nom === btn.dataset.ville);
+    if (!v || !v.segs.length) return;
+    const n = Number(btn.dataset.clics) || 0, f = segmentsAMontrer(v.segs, n, placeDisponible());
+    btn.dataset.clics = n + 1;
+    btn.textContent = v.nom + (f.rang ? ' ' + f.rang + '/' + v.segs.length : '');
+    const gen = ++selGen;
+    await cadrerSur(f, true);
+    if (gen === selGen) await selectionnerSegments(f.segIds, gen);
   }
 
   /**
@@ -19529,7 +19625,7 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     const bas = PART_MIN_EN_POLYGONE;
     const codeActif = communeActive && communeActive.code;
     return [...lastScan.zones.villes.entries()]
-      .map(([nom, v]) => ({ nom, total: v.total, dans: v.dansPolygone,
+      .map(([nom, v]) => ({ nom, total: v.total, dans: v.dansPolygone, segs: v.segs || [],
                             voisine: !!communeVoisineDeNom(nom, communes, codeActif),
                             degre: REF.communePartout
                               ? (communeVoisineDeNom(nom, communes, codeActif) ? 'aucun' : null)
@@ -19555,7 +19651,8 @@ html[data-wme-studio]:not([data-wme-studio-compact="on"]) .overlay-buttons-conta
     const voisines = villesCommuneVoisine();
     if (!voisines.length) return '';
     const total = voisines.reduce((n, v) => n + v.total, 0);
-    const liste = voisines.map(v => '<b>' + esc(v.nom) + '</b> (' + v.total + ')').join(', ');
+    const liste = voisines.map(v => '<button class="agn-lien agn-voisine" data-ville="' + esc(v.nom) + '" title="' +
+      esc('Montre et sélectionne ces segments, un par clic quand ils sont éloignés.') + '">' + esc(v.nom) + '</button> (' + v.total + ')').join(', ');
     return '<div class="agn-alerte-bloc agn-info-bloc">ℹ️ <b>' + total + ' segment(s) portent le nom ' +
       'd\'une commune voisine</b> : ' + liste + '.<br>' +
       (REF.communePartout ? 'Une voie qui longe la limite peut garder cette commune. Pour les autres, la correction ' +
