@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WME Naming Auditor
 // @namespace    https://github.com/DrSlump34
-// @version      2.68.01
+// @version      2.68.02
 // @description  FRANCE et ITALIE : audit du nommage et de l'adressage. Le bouton ⚡ (L5, L6, Champs, GE, staff) écrit sans enregistrer : nom, ville, alternatif, cartouche, adresse de POI ; 500 éditions/h au plus. Sources : IGN/INSEE (geo.api.gouv.fr, data.geopf.fr, Licence Ouverte), WME Check Road Name, ISTAT/openpolis (CC BY 4.0). Échanges : GreasyFork, version-min.json (GitHub) ; coordonnées de zone, jamais d'identité.
 // @author       DrSlump34
 // @license      MIT
@@ -10627,7 +10627,10 @@
   const BDTOPO_PAGE = 5000, BDTOPO_PLAFOND = 60000;
   /** Distance maximale segment ↔ troncon (m) et alignement minimal (|cos|). */
   const BDTOPO_DIST = 12, BDTOPO_COS = 0.85;
-  const RE_NUMERO_ROUTE = /\b([ADNMC])\s?(\d{1,4}[A-Z]?)\b/g;
+  // 2.68.02 (sylvain19300, 02/01/2027) : « D142e2 » n'etait pas lu (une lettre admise apres les chiffres, pas
+  // « lettre + chiffre ») ⇒ « aucun numero » a tort. Mesure IGN : 608 numeros sur 747 dans l'Herault, 198 sur 454 en Correze.
+  // Meme suffixe que RE_ROUTE. La casse ne compte pas : les deux cotes sont compares en majuscules.
+  const RE_NUMERO_ROUTE = /\b([ADNMC])\s?(\d+[A-Z0-9]*)\b/g;
   /**
    * Types Waze compares : rue (1), rue principale (2), autoroute (3), route majeure (6),
    * route mineure (7). ⚠️ 2.57.01 — mesure en live a Saint-Laurent-des-Arbres : une VOIE
